@@ -23,4 +23,4 @@ jobs:
         run: |
           python -c "import yaml; s=yaml.safe_load(open('submission.yaml')); assert s.get('name') and s.get('serve') and s.get('model_api')"
       - name: Run Deterministic Engineering Invariants Suite
-        run: pytest -v
+        run: python -m pytest -v
