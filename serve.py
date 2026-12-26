@@ -177,6 +177,34 @@ if out["tools"].get("openpyxl"):
         except Exception as exc:
             out["excel"].append({"path": fp, "error": str(exc)})
 
+# PDF & DOCX summary (title/headings/first-page preview at $0 tokens)
+out["docs"] = []
+for entry in out["files"]:
+    fp = entry.rsplit(" (", 1)[0]
+    low = fp.lower()
+    if low.endswith(".pdf") and len(out["docs"]) < 6:
+        try:
+            if out["tools"].get("fitz"):
+                import fitz
+                doc = fitz.open(fp)
+                txt = "\n".join(doc[i].get_text("text") for i in range(min(2, len(doc))))
+                out["docs"].append({"path": fp, "pages": len(doc), "preview": txt[:1000]})
+            elif out["tools"].get("pypdf"):
+                import pypdf
+                rd = pypdf.PdfReader(fp)
+                txt = "\n".join((rd.pages[i].extract_text() or "") for i in range(min(2, len(rd.pages))))
+                out["docs"].append({"path": fp, "pages": len(rd.pages), "preview": txt[:1000]})
+        except Exception as exc:
+            out["docs"].append({"path": fp, "error": str(exc)})
+    elif low.endswith(".docx") and len(out["docs"]) < 6:
+        try:
+            import docx
+            d = docx.Document(fp)
+            txt = "\n".join(p.text for p in d.paragraphs[:25] if p.text.strip())
+            out["docs"].append({"path": fp, "paragraphs": len(d.paragraphs), "preview": txt[:1000]})
+        except Exception as exc:
+            out["docs"].append({"path": fp, "error": str(exc)})
+
 print(json.dumps(out, indent=1)[:14000])
 """
 
@@ -254,6 +282,32 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
     except Exception as exc:
         errors.append(f"Corrupt ZIP {fp}: {exc}")
 
+# 4. Validate Excel workbooks (catch #REF!, #DIV/0!, #VALUE!, #NAME?, #N/A, #NUM!)
+xlsx_files = sorted(set(fp for fp in output_files if fp.lower().endswith((".xlsx", ".xlsm")) and os.path.exists(fp)))
+if xlsx_files:
+    try:
+        import openpyxl
+        BAD_CELLS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!")
+        for fp in xlsx_files:
+            wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+            bad_hits = []
+            for sn in wb.sheetnames:
+                ws = wb[sn]
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True), 1):
+                    for c_idx, val in enumerate(row, 1):
+                        if isinstance(val, str) and any(val.startswith(b) for b in BAD_CELLS):
+                            bad_hits.append(f"{sn}!R{r_idx}C{c_idx}={val}")
+                            if len(bad_hits) >= 8:
+                                break
+                    if len(bad_hits) >= 8:
+                        break
+            if bad_hits:
+                errors.append(f"Excel formula errors in {fp}: " + ", ".join(bad_hits))
+            else:
+                checked.append(f"Excel clean ({len(wb.sheetnames)} sheets): {fp}")
+    except Exception as exc:
+        errors.append(f"Excel audit error: {exc}")
+
 print(json.dumps({"passed": len(errors) == 0, "checked": checked[:20], "errors": errors[:15]}, indent=1))
 """
 
@@ -299,6 +353,12 @@ def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
 READ_TOOLS = [
     tool_def("bash", "Run a read-only bash command in the task container.", command="Shell command"),
     tool_def("read_file", "Read a file inside the task container.", path="Absolute or workdir-relative path"),
+    tool_def(
+        "run_formula",
+        "Spinal-Cord typed dispatcher to deterministic ep_formulas.py CPU kernels (convert_unit, terzaghi_bearing_capacity, consolidation_settlement, equilibrium_residual, aabb_clearance_mm, darcy_weisbach_loss, npv_lifecycle_cost, three_phase_current_a, three_phase_voltage_drop_pct).",
+        formula="Function name in ep_formulas.py",
+        params_json="JSON object of keyword arguments for that formula",
+    ),
 ]
 
 ALL_TOOLS = READ_TOOLS + [
@@ -448,6 +508,19 @@ class HarnessContext:
       if name == "write_file":
         await self.session.write_file(self.resolve_path(args["path"]), args["content"])
         return f"OK: wrote {len(args['content'])} bytes to {args['path']}"
+      if name == "run_formula":
+        import ep_formulas as ep
+        fn_name = args["formula"]
+        allowed = {
+            "convert_unit", "terzaghi_bearing_capacity", "consolidation_settlement",
+            "equilibrium_residual", "aabb_clearance_mm", "darcy_weisbach_loss",
+            "npv_lifecycle_cost", "three_phase_current_a", "three_phase_voltage_drop_pct",
+        }
+        if fn_name not in allowed:
+          return f"ERROR: unknown formula {fn_name}. Allowed: {sorted(allowed)}"
+        params = json.loads(args.get("params_json") or "{}")
+        res = getattr(ep, fn_name)(**params)
+        return json.dumps({"formula": fn_name, "result": res})
       if name == "mcp_find":
         q = args.get("query", "").lower().split()
         hits = [

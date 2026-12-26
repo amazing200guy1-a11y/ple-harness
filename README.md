@@ -10,7 +10,13 @@ Built by Usman Bamidele (`@amazing200guy1-a11y`) for the **Google - Agent Harnes
 
 Handing a raw LLM a 50-file engineering project folder is like sending a junior engineer onto a construction site without a tape measure. In our baseline run on `data-hall-mep-routing` using Google's own `plan-verify` starter harness, the agent burned **2,904,033 input tokens**, hallucinated a completely fabricated `27 x 21 m` data hall with MEP drops floating at `Z = 102.8 m` (`Support_1` at `Z = 153.2 m`), missed all `22` CRAH consumers, and produced **19,503 geometric clashes (`score = 0.000`, `ERR_CLASH`)**—while confidently reporting full compliance.
 
-**`first-principles-ple`** fixes this with an **Edge-First Hybrid Execution** architecture: deterministic Python code extracts exact ground-truth coordinates, units, and file schemas **before** the first LLM token is spent, and validates generated IFC4 models, ZIPs, and scripts **before** invoking an independent Python-backed QA Verifier.
+**`first-principles-ple`** solves this using a **Brain → Spinal Cord → Muscle** architecture:
+- **Sensory Nerve (`PREFLIGHT_PY`):** Scans `.ifc`, `.xlsx`, `.pdf`, and `.docx` files in `<2s` at **$0 LLM tokens** before Turn 1.
+- **The Brain (LLM Planner / Worker / QA):** Handles high-level engineering judgment only—never wasting GPU inference on manual arithmetic or directory guessing.
+- **The Spinal Cord (`run_formula` Typed Dispatcher):** Translates structured LLM intent into validated, unit-checked function calls so the Brain never misfires raw syntax.
+- **The Muscle (`ep_formulas.py` + `POSTFLIGHT_PY`):** Executes verified physics/CAD/Excel equations on millisecond CPU kernels and fails closed on IFC4 schema, Excel `#REF!` / `#DIV/0!`, or ZIP errors before spending a single Verifier token.
+
+**Data-Center & Pareto Sustainability Impact:** In our logged baseline vs. v1 comparison on `data-hall-mep-routing`, offloading exploration and deterministic validation cut input tokens by **81.5%** (`2,904,033` → `538,434`) and output tokens by **65.5%** (`44,709` → `15,405`)—directly lowering Stage 2 API cost while reducing GPU electricity and data-center cooling water per solved engineering task.
 
 ---
 
