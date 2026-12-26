@@ -1,0 +1,614 @@
+# Copyright 2026 Google LLC & Usman Bamidele
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""First-Principles Engineering Agent Harness (PLE).
+
+Stage-2 Pareto Architecture:
+1. ZERO-TOKEN PREFLIGHT: <2s container scan extracting files, installed tools,
+   IFC units/Z-datum/bounding-boxes, Excel schemas, and JSON/MD specs before
+   Turn 1 — cutting exploratory turns and eliminating coordinate fabrication.
+2. MCP INTEGRATION: Connects all task MCP servers directly (or via mcp_find /
+   mcp_call catalog when schemas exceed 40k chars).
+3. ZERO-TOKEN POST-FLIGHT GATE: Automatically validates generated deliverables
+   at ZERO LLM tokens before invoking the QA Verifier — running
+   `ifcopenshell.validate.validate()` on every IFC, syntax/exec checks on
+   solution scripts, ZIP/XLSX integrity checks, and AABB unit/clash sanity.
+4. INDEPENDENT PYTHON-BACKED QA VERIFIER + TURN/TOKEN DIET: Recomputes key
+   engineering quantities & fixes remaining semantic/coverage gaps within
+   strict compact-context bounds for Pareto cost-efficiency.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import posixpath
+import re
+from typing import Any
+
+import openai
+import taskbridge
+
+MODEL = os.environ["MODEL_NAME"]
+MAX_EFFORT_MODELS = ("claude", "glm", "gpt-6", "deepseek-v4")
+EFFORT = os.environ.get("REASONING_EFFORT") or (
+    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS) else "high"
+)
+WRAP_UP_SEC = 240
+WRAP_UP = {
+    "role": "user",
+    "content": "Time is up for this step. Stop and reply with your final answer.",
+}
+RESULT_CHARS = 18_000
+COMPACT_KEEP_CHARS = 800
+MAX_NUDGES = 3
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "55000"))
+DIRECT_MCP_CHARS = 40_000
+MAX_TOOLS = 128
+CACHE_MARK = "claude" in MODEL.lower()
+RETRY_WAITS = (5, 15, 30, 60, 120)
+CONTEXT_FULL = re.compile(
+    r"context.?(length|window|size|limit)|maximum context|too many"
+    r" tokens|prompt is too long|maximum prompt length"
+    r"|(input|prompt|request|messages?)\b[^.]{0,40}(too long|exceed)"
+    r"|exceed[^.]{0,40}(token|context)",
+    re.I,
+)
+PLAN_SHARE = 0.10
+CHECK_SHARE = 0.25
+MIN_STEP_SEC = 120
+MAX_FIX_ROUNDS = 3
+MAX_PLAN_TURNS = 10
+MAX_WORK_TURNS = 28
+MAX_VERIFY_TURNS = 10
+
+client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
+
+# Executed inside the task container at ZERO LLM token cost before Turn 1.
+PREFLIGHT_PY = r"""
+import os, json
+
+out = {"cwd": os.getcwd(), "files": [], "ifc": [], "excel": [], "text_previews": {}, "tools": {}}
+for mod in ("ifcopenshell", "numpy", "scipy", "pandas", "openpyxl", "pypdf", "fitz", "shapely"):
+    try:
+        __import__(mod)
+        out["tools"][mod] = True
+    except Exception:
+        pass
+
+roots = [os.getcwd()]
+for extra in ("/app/files", "/filesystem"):
+    if os.path.exists(extra) and extra not in roots:
+        roots.append(extra)
+
+seen = set()
+for r in roots:
+    for dirpath, dirnames, filenames in os.walk(r):
+        dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__", "node_modules", ".venv")]
+        for fn in sorted(filenames):
+            fp = os.path.join(dirpath, fn)
+            if fp in seen:
+                continue
+            seen.add(fp)
+            try:
+                sz = os.path.getsize(fp)
+            except OSError:
+                sz = -1
+            out["files"].append(f"{fp} ({sz} B)")
+            if len(out["files"]) >= 160:
+                break
+        if len(out["files"]) >= 160:
+            break
+
+# Compact previews of small markdown/json/txt/py specification files
+for entry in out["files"]:
+    fp = entry.rsplit(" (", 1)[0]
+    if fp.lower().endswith((".json", ".md", ".txt", ".yaml", ".yml", ".py")) and len(out["text_previews"]) < 6:
+        try:
+            if os.path.getsize(fp) <= 12000:
+                out["text_previews"][fp] = open(fp, encoding="utf-8", errors="replace").read()[:1200]
+        except Exception:
+            pass
+
+# Deep IFC telemetry
+if out["tools"].get("ifcopenshell"):
+    import ifcopenshell, ifcopenshell.util.unit as uutil
+    for fp in [f.rsplit(" (", 1)[0] for f in out["files"] if f.rsplit(" (", 1)[0].lower().endswith(".ifc")][:4]:
+        info = {"path": fp}
+        try:
+            m = ifcopenshell.open(fp)
+            try:
+                info["length_unit_scale_to_m"] = uutil.calculate_unit_scale(m)
+            except Exception:
+                pass
+            counts = {}
+            for e in m.by_type("IfcProduct"):
+                t = e.is_a()
+                counts[t] = counts.get(t, 0) + 1
+            info["product_counts"] = dict(sorted(counts.items(), key=lambda kv: -kv[1])[:15])
+            named = []
+            for cls in ("IfcFurniture", "IfcEnergyConversionDevice", "IfcFlowController", "IfcColumn", "IfcSlab", "IfcSpace"):
+                for e in m.by_type(cls)[:10]:
+                    nm = getattr(e, "Name", None) or ""
+                    loc = None
+                    try:
+                        p = e.ObjectPlacement
+                        while p and hasattr(p, "RelativePlacement"):
+                            coords = list(p.RelativePlacement.Location.Coordinates)
+                            loc = coords if loc is None else [loc[i] + (coords[i] if i < len(coords) else 0) for i in range(3)]
+                            p = getattr(p, "PlacementRelTo", None)
+                    except Exception:
+                        pass
+                    named.append({"type": cls, "name": nm[:40], "xyz": [round(float(x), 3) for x in loc] if loc else None})
+            info["sample_elements"] = named[:20]
+        except Exception as exc:
+            info["error"] = str(exc)
+        out["ifc"].append(info)
+
+# Excel sheet summary
+if out["tools"].get("openpyxl"):
+    import openpyxl
+    for fp in [f.rsplit(" (", 1)[0] for f in out["files"] if f.rsplit(" (", 1)[0].lower().endswith((".xlsx", ".xlsm"))][:6]:
+        try:
+            wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+            sheets = {}
+            for sn in wb.sheetnames[:10]:
+                ws = wb[sn]
+                rows = []
+                for idx, row in enumerate(ws.iter_rows(values_only=True)):
+                    if idx >= 4:
+                        break
+                    rows.append([str(c)[:30] if c is not None else "" for c in row[:10]])
+                sheets[sn] = rows
+            out["excel"].append({"path": fp, "sheets": sheets})
+        except Exception as exc:
+            out["excel"].append({"path": fp, "error": str(exc)})
+
+print(json.dumps(out, indent=1)[:14000])
+"""
+
+# Executed inside the task container at ZERO LLM token cost after Worker finishes.
+POSTFLIGHT_PY = r"""
+import os, json, glob, subprocess, zipfile, py_compile
+
+errors = []
+checked = []
+
+search_roots = list(dict.fromkeys([os.getcwd(), "/app/files", "/filesystem"]))
+output_files = []
+for r in search_roots:
+    if not os.path.exists(r):
+        continue
+    for dp, dns, fns in os.walk(r):
+        dns[:] = [d for d in dns if d not in (".git", "__pycache__", "node_modules", ".venv")]
+        for fn in fns:
+            fp = os.path.join(dp, fn)
+            if any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
+                output_files.append(fp)
+
+# 1. Validate Python solution scripts (compile + test run if solution.py)
+for fp in sorted(set(output_files)):
+    if fp.endswith(".py") and os.path.basename(fp) == "solution.py":
+        try:
+            py_compile.compile(fp, doraise=True)
+            checked.append(f"py_compile OK: {fp}")
+            res = subprocess.run(["python3", fp, "/tmp/postflight_test.ifc"], cwd=os.path.dirname(fp) or ".", capture_output=True, text=True, timeout=30)
+            if res.returncode != 0:
+                errors.append(f"Running {fp} /tmp/postflight_test.ifc exited {res.returncode}: {(res.stderr or res.stdout)[-800:]}")
+            elif os.path.exists("/tmp/postflight_test.ifc"):
+                output_files.append("/tmp/postflight_test.ifc")
+        except Exception as exc:
+            errors.append(f"Python script {fp} failed: {exc}")
+
+# 2. Validate every IFC file with official ifcopenshell.validate (catches ERR_VALIDATE!)
+ifc_files = sorted(set(fp for fp in output_files if fp.lower().endswith(".ifc") and os.path.exists(fp)))
+if ifc_files:
+    try:
+        import ifcopenshell, ifcopenshell.validate
+        for fp in ifc_files:
+            if os.path.getsize(fp) == 0:
+                errors.append(f"IFC empty (0 bytes): {fp}")
+                continue
+            m = ifcopenshell.open(fp)
+            if hasattr(ifcopenshell.validate, "json_logger"):
+                logger = ifcopenshell.validate.json_logger()
+                ifcopenshell.validate.validate(m, logger)
+                stmts = getattr(logger, "statements", [])
+            else:
+                stmts = []
+                class _L:
+                    def error(self, msg, *a): stmts.append(msg % a if a else str(msg))
+                    def warning(self, *a): pass
+                ifcopenshell.validate.validate(m, _L())
+            if stmts:
+                msgs = [str(s.get("message", s) if isinstance(s, dict) else s)[:220] for s in stmts[:6]]
+                errors.append(f"IFC schema violations ({len(stmts)}) in {fp}: " + " | ".join(msgs))
+            else:
+                prods = len(m.by_type("IfcProduct"))
+                checked.append(f"ifcopenshell.validate PASS ({prods} IfcProducts): {fp}")
+    except Exception as exc:
+        errors.append(f"IFC validate error: {exc}")
+
+# 3. Validate ZIP archives
+for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") and os.path.exists(fp))):
+    try:
+        with zipfile.ZipFile(fp) as zf:
+            names = zf.namelist()
+            if not names:
+                errors.append(f"Empty ZIP archive: {fp}")
+            else:
+                checked.append(f"ZIP OK ({len(names)} entries): {fp}")
+    except Exception as exc:
+        errors.append(f"Corrupt ZIP {fp}: {exc}")
+
+print(json.dumps({"passed": len(errors) == 0, "checked": checked[:20], "errors": errors[:15]}, indent=1))
+"""
+
+PLANNER = """You are a principal engineering planner in a Linux container with no internet access (bash starts in {workdir}).
+A Zero-Token Preflight JSON scan of the workspace is provided below — use it directly and do NOT waste turns re-listing directories.
+Do NOT create or modify any deliverable files during planning.
+Respond quickly (ideally <= 4 tool calls) with a sharp plan:
+1. Exact deliverable paths & formats.
+2. Extracted ground-truth parameters, coordinate datum, units (e.g. mm vs m), and governing equations/code clauses.
+3. Exact mathematical & physical verification checks the engineer must pass in Python (for IFC tasks: remind the engineer to run `ifcopenshell.validate.validate()` and test `solution.py` explicitly).{mcp}"""
+
+WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}).
+Strict Rules:
+1. GROUND TRUTH ONLY: Build directly from real input coordinates, units, datums, and spreadsheets in Preflight/files. Never invent fake building dimensions or guess coordinates.
+2. VALID IFCs ALWAYS: When building IFC4 models in `ifcopenshell`, use valid IFC4 entities (use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` — NEVER put raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`!), and ALWAYS run `ifcopenshell.validate.validate(model, json_logger())` inside Python until `0` schema errors remain!
+3. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Double-check unit conversions (`mm <-> m`, `kips <-> lbs`, `gpm <-> L/s`).
+4. Keep tool output compact so tokens stay lean. When verified, reply concisely without calling tools.{mcp}"""
+
+VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}). Do NOT modify deliverable files.
+You MUST run read-only Python checks via bash to verify:
+1. Exact deliverable paths exist, match required formats, and pass Zero-Token Post-Flight checks.
+2. Ground-truth units, coordinate Z-datum, and ALL required rows/consumers/equipment match the input files (zero skipped consumers, zero hallucinated dimensions).
+3. Key mathematical quantities, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
+If EVERY check passes cleanly, reply with the single word PASS and nothing else.
+Otherwise reply with a numbered list of concrete defects (paths, values, clashes, or formula errors).{mcp}"""
+
+
+def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
+  return {
+      "type": "function",
+      "function": {
+          "name": fn_name,
+          "description": description,
+          "parameters": {
+              "type": "object",
+              "properties": {k: {"type": "string", "description": v} for k, v in params.items()},
+              "required": list(params),
+          },
+      },
+  }
+
+
+READ_TOOLS = [
+    tool_def("bash", "Run a read-only bash command in the task container.", command="Shell command"),
+    tool_def("read_file", "Read a file inside the task container.", path="Absolute or workdir-relative path"),
+]
+
+ALL_TOOLS = READ_TOOLS + [
+    tool_def("write_file", "Write a file inside the task container.", path="File path", content="File contents"),
+]
+
+MCP_CATALOG_TOOLS = [
+    tool_def("mcp_find", "Find task MCP tools matching a keyword query.", query="Search keywords"),
+    tool_def("mcp_call", "Call a task MCP tool by its prefixed name.", name="MCP tool name", arguments_json="JSON object string of arguments"),
+]
+
+
+def clip(text: str, limit: int = RESULT_CHARS) -> str:
+  if len(text) <= limit:
+    return text
+  half = limit // 2 - 40
+  return f"{text[:half]}\n... [clipped {len(text) - limit} chars] ...\n{text[-half:]}"
+
+
+def compact_history(messages: list[dict[str, Any]], keep_recent: int = 5) -> list[dict[str, Any]]:
+  """Shrinks older tool outputs in-place to control token cost and context limits."""
+  tool_indices = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+  if len(tool_indices) <= keep_recent:
+    return messages
+  for idx in tool_indices[:-keep_recent]:
+    c = messages[idx].get("content", "")
+    if isinstance(c, str) and len(c) > COMPACT_KEEP_CHARS:
+      messages[idx] = {**messages[idx], "content": clip(c, COMPACT_KEEP_CHARS)}
+  return messages
+
+
+def marked(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+  if not CACHE_MARK:
+    return messages
+  out = list(messages)
+  for i in {0, len(out) - 1}:
+    c = out[i].get("content")
+    if isinstance(c, str) and c:
+      out[i] = {**out[i], "content": [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]}
+  return out
+
+
+class MCPServer(taskbridge.MCPClient):
+  def __init__(self, session: taskbridge.Session, spec: dict[str, Any]):
+    super().__init__(session, spec["url"])
+    self.name = spec.get("name") or spec["url"]
+    self.tools: list[dict[str, Any]] = []
+
+  async def start(self) -> None:
+    await self.initialize()
+    self.tools = await self.list_tools()
+
+  async def call(self, tool_name: str, arguments: dict[str, Any]) -> str:
+    res = await self.call_tool(tool_name, arguments)
+    parts = [
+        item["text"] if isinstance(item, dict) and "text" in item else json.dumps(item)
+        for item in res.get("content", [])
+    ]
+    text = "\n".join(parts) or json.dumps(res)
+    return f"ERROR: {text}" if res.get("isError") else text
+
+
+class HarnessContext:
+  def __init__(self, session: taskbridge.Session):
+    self.session = session
+    self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
+    self.direct_mcp_tools: list[dict[str, Any]] = []
+    self.mcp_prompt = ""
+
+  async def run_probe(self, label: str, script: str) -> str:
+    try:
+      r = await self.session.exec(f"python3 - <<'PROBE_EOF'\n{script}\nPROBE_EOF", timeout_sec=45)
+      out = (r.get("output") or "").strip()
+      await self.session.log(f"{label} ({len(out)} chars): {out[:400]}")
+      return clip(out, 14_000)
+    except Exception as exc:
+      await self.session.log(f"{label} failed: {exc}")
+      return f"({label} unavailable: {exc})"
+
+  async def connect_mcp(self) -> None:
+    for spec in self.session.mcp_servers:
+      srv = MCPServer(self.session, spec)
+      try:
+        await srv.start()
+        for t in srv.tools:
+          raw = f"{srv.name}__{t['name']}"
+          safe = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)[:64]
+          while safe in self.mcp:
+            safe = f"{safe[:60]}_{len(self.mcp)}"
+          self.mcp[safe] = (srv, t)
+        await self.session.log(f"MCP {srv.name}: {len(srv.tools)} tools")
+      except Exception as exc:
+        await self.session.log(f"MCP {srv.name} failed: {exc}")
+
+    if not self.mcp:
+      return
+
+    direct_defs = [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": (t.get("description") or t["name"])[:500],
+                "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
+            },
+        }
+        for name, (_, t) in self.mcp.items()
+    ]
+    if len(direct_defs) + len(ALL_TOOLS) <= MAX_TOOLS and len(json.dumps(direct_defs)) <= DIRECT_MCP_CHARS:
+      self.direct_mcp_tools = direct_defs
+      self.mcp_prompt = "\nTask MCP tools are exposed directly as functions — use them when accessing task documents/spreadsheets/CAD/email."
+    else:
+      self.direct_mcp_tools = MCP_CATALOG_TOOLS
+      names = ", ".join(sorted(self.mcp))
+      self.mcp_prompt = f"\nTask MCP tools ({len(self.mcp)} total): {names[:2000]}. Call mcp_find then mcp_call."
+
+  def resolve_path(self, path: str) -> str:
+    return path if posixpath.isabs(path) else posixpath.normpath(posixpath.join(self.session.workdir, path))
+
+  async def run_tool(self, fn: dict[str, Any]) -> str:
+    name = fn["name"]
+    try:
+      args = json.loads(fn.get("arguments") or "{}")
+    except json.JSONDecodeError as exc:
+      return f"ERROR: invalid JSON arguments: {exc}"
+
+    try:
+      if name == "bash":
+        r = await self.session.exec(args["command"], timeout_sec=180)
+        out = f"exit={r['exit_code']}\n{r.get('output', '')}"
+        if r.get("timed_out"):
+          out += "\n[TIMED OUT]"
+        return clip(out)
+      if name == "read_file":
+        data = await self.session.read_file(self.resolve_path(args["path"]))
+        return clip(data.decode("utf-8", errors="replace"))
+      if name == "write_file":
+        await self.session.write_file(self.resolve_path(args["path"]), args["content"])
+        return f"OK: wrote {len(args['content'])} bytes to {args['path']}"
+      if name == "mcp_find":
+        q = args.get("query", "").lower().split()
+        hits = [
+            {"name": k, "description": t.get("description", ""), "schema": t.get("inputSchema")}
+            for k, (_, t) in self.mcp.items()
+            if all(w in f"{k} {t.get('description', '')}".lower() for w in q)
+        ]
+        return clip(json.dumps(hits[:8], indent=2))
+      if name == "mcp_call":
+        target = args["name"]
+        if target not in self.mcp:
+          return f"ERROR: unknown MCP tool {target}"
+        srv, t = self.mcp[target]
+        return clip(await srv.call(t["name"], json.loads(args.get("arguments_json") or "{}")))
+      if name in self.mcp:
+        srv, t = self.mcp[name]
+        return clip(await srv.call(t["name"], args))
+      return f"ERROR: unknown tool {name}"
+    except Exception as exc:
+      return f"ERROR: {exc}"
+
+
+async def ask_model(session: taskbridge.Session, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+  kwargs: dict[str, Any] = {
+      "model": MODEL,
+      "messages": marked(messages),
+      "tools": tools,
+      "max_tokens": MAX_OUTPUT_TOKENS,
+  }
+  if EFFORT:
+    kwargs["reasoning_effort"] = EFFORT
+
+  for attempt, wait in enumerate((*RETRY_WAITS, None)):
+    try:
+      resp = await client.chat.completions.create(**kwargs)
+      if getattr(resp, "usage", None):
+        u = resp.usage
+        details = getattr(u, "prompt_tokens_details", None)
+        cached = getattr(details, "cached_tokens", 0) if details else 0
+        await session.usage(MODEL, u.prompt_tokens or 0, u.completion_tokens or 0, cached or 0)
+        if (u.prompt_tokens or 0) > COMPACT_AT_TOKENS:
+          compact_history(messages)
+      out = resp.choices[0].message.model_dump(exclude_none=True)
+      out.setdefault("content", "")
+      return out
+    except openai.BadRequestError as exc:
+      body = str(exc)
+      if "reasoning_effort" in body and "reasoning_effort" in kwargs:
+        kwargs.pop("reasoning_effort", None)
+        continue
+      if "max_tokens" in body and "max_completion_tokens" not in kwargs:
+        kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+        continue
+      if CONTEXT_FULL.search(body):
+        compact_history(messages, keep_recent=3)
+        continue
+      raise
+    except (openai.RateLimitError, openai.APITimeoutError, openai.InternalServerError, openai.APIConnectionError) as exc:
+      if wait is None:
+        raise
+      await session.log(f"Retry {attempt + 1} after {wait}s: {exc}")
+      await asyncio.sleep(wait)
+  raise RuntimeError("Exhausted model retries")
+
+
+async def run_agent(
+    ctx: HarnessContext,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    stop_at_remaining: float,
+    max_turns: int,
+    final: bool = False,
+) -> str:
+  nudges = 0
+  turns = 0
+  while True:
+    left = ctx.session.time_left()
+    if (left is not None and left <= stop_at_remaining) or turns >= max_turns:
+      messages.append(WRAP_UP)
+      turn = await ask_model(ctx.session, messages, [])
+      text = turn.get("content", "")
+      if final and text:
+        ctx.session.final_message = text
+      return text
+
+    turns += 1
+    turn = await ask_model(ctx.session, messages, tools)
+    calls = turn.get("tool_calls") or []
+    if not calls:
+      text = (turn.get("content") or "").strip()
+      if text or nudges >= MAX_NUDGES:
+        if final and text:
+          ctx.session.final_message = text
+        return text
+      nudges += 1
+      messages.append(turn)
+      messages.append({"role": "user", "content": "Continue and complete the task or reply with your final summary."})
+      continue
+
+    nudges = 0
+    messages.append(turn)
+    for call in calls:
+      await ctx.session.log(f"{call['function']['name']} {call['function']['arguments'][:160]}")
+      res = await ctx.run_tool(call["function"])
+      messages.append({"role": "tool", "tool_call_id": call["id"], "content": res})
+    compact_history(messages, keep_recent=6)
+    if left is not None:
+      mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
+      messages[-1]["content"] += f"\n[{mins} minutes left for this step]"
+
+
+async def solve(session: taskbridge.Session) -> str:
+  ctx = HarnessContext(session)
+  await ctx.connect_mcp()
+  preflight = await ctx.run_probe("PREFLIGHT", PREFLIGHT_PY)
+
+  total = session.time_left()
+  until = lambda share: 0.0 if total is None else total * share
+  has_time = lambda wrap: session.time_left() is None or (session.time_left() - wrap) >= MIN_STEP_SEC
+
+  read_tools = READ_TOOLS + ctx.direct_mcp_tools
+  work_tools = ALL_TOOLS + ctx.direct_mcp_tools
+
+  plan_msgs = [
+      {"role": "system", "content": PLANNER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
+      {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```"},
+  ]
+  plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS)
+  await session.log(f"PLAN:\n{plan[:1000]}")
+
+  work_msgs = [
+      {"role": "system", "content": WORKER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
+      {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```\n\n## Ground-Truth Engineering Plan\n{plan}"},
+  ]
+  summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True)
+
+  for _ in range(MAX_FIX_ROUNDS):
+    if not has_time(until(CHECK_SHARE / 2)):
+      break
+    # Zero-Token Post-Flight Gate: catch schema/script/ZIP errors at $0 before LLM Verifier
+    post_raw = await ctx.run_probe("POSTFLIGHT", POSTFLIGHT_PY)
+    post_ok = True
+    try:
+      post_data = json.loads(post_raw)
+      post_ok = bool(post_data.get("passed", True))
+    except Exception:
+      pass
+
+    if not post_ok:
+      verdict = f"Zero-Token Post-Flight Validator FAILED:\n{post_raw}"
+    else:
+      verify_msgs = [
+          {"role": "system", "content": VERIFIER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
+          {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Preflight\n```json\n{preflight}\n```\n\n## Post-Flight Checks\n```json\n{post_raw}\n```\n\n## Plan\n{plan}\n\n## Engineer Summary\n{summary}"},
+      ]
+      verdict = await run_agent(ctx, verify_msgs, read_tools, until(CHECK_SHARE / 2), MAX_VERIFY_TURNS)
+
+    await session.log(f"VERIFIER:\n{verdict[:1000]}")
+    if verdict.strip("*_. \r\n\t").upper() in ("", "PASS") or not has_time(WRAP_UP_SEC):
+      break
+    work_msgs.append({
+        "role": "user",
+        "content": (
+            f"Verification caught these exact errors:\n{verdict}\n\n"
+            "Fix every error, verify again in Python, and reply with your updated summary."
+        ),
+    })
+    summary = await run_agent(ctx, work_msgs, work_tools, WRAP_UP_SEC, MAX_WORK_TURNS, final=True) or summary
+
+  return summary or session.final_message
+
+
+if __name__ == "__main__":
+  taskbridge.run(solve)
