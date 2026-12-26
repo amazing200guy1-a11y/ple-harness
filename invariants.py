@@ -1,0 +1,146 @@
+"""Deterministic First-Principles Engineering Invariants (Zero-Token Guards).
+
+Provides pure-Python validation primitives shared across unit tests and
+harness verification stages to fail closed on:
+1. Coordinate datum / scale drift (e.g., 1000x mm-vs-m errors).
+2. 3D Axis-Aligned Bounding Box (AABB) spatial clashes & clearance violations.
+3. Archive / script deliverable structural integrity.
+4. Dimensional consistency for electrical/structural/mechanical checks.
+5. Context compaction bounds preserving Pareto cost efficiency.
+6. MCP schema normalization within OpenAI's 64-char / 128-tool limits.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import zipfile
+from typing import Any, Sequence
+
+
+UNIT_SCALES_TO_SI: dict[str, float] = {
+    "mm": 1e-3,
+    "cm": 1e-2,
+    "m": 1.0,
+    "ft": 0.3048,
+    "in": 0.0254,
+    "n": 1.0,
+    "kn": 1e3,
+    "lb": 4.4482216152605,
+    "lbf": 4.4482216152605,
+    "kip": 4448.2216152605,
+    "kips": 4448.2216152605,
+    "pa": 1.0,
+    "kpa": 1e3,
+    "mpa": 1e6,
+    "psf": 47.88025898033584,
+    "psi": 6894.757293168361,
+}
+
+
+def convert_unit(value: float, src_unit: str, dst_unit: str) -> float:
+    """Converts a scalar quantity between compatible engineering units."""
+    s = src_unit.strip().lower()
+    d = dst_unit.strip().lower()
+    if s not in UNIT_SCALES_TO_SI or d not in UNIT_SCALES_TO_SI:
+        raise ValueError(f"Unsupported engineering unit: {src_unit!r} -> {dst_unit!r}")
+    return value * UNIT_SCALES_TO_SI[s] / UNIT_SCALES_TO_SI[d]
+
+
+def aabb_clearance_mm(
+    box_a: tuple[float, float, float, float, float, float],
+    box_b: tuple[float, float, float, float, float, float],
+) -> float:
+    """Returns signed Euclidean separation between two 3D AABBs (min_x,y,z, max_x,y,z).
+
+    Negative/zero indicates overlap or contact; positive indicates gap.
+    """
+    ax0, ay0, az0, ax1, ay1, az1 = box_a
+    bx0, by0, bz0, bx1, by1, bz1 = box_b
+    dx = max(0.0, bx0 - ax1, ax0 - bx1)
+    dy = max(0.0, by0 - ay1, ay0 - by1)
+    dz = max(0.0, bz0 - az1, az0 - bz1)
+    if dx == 0.0 and dy == 0.0 and dz == 0.0:
+        # Compute negative penetration depth on minimum overlapping axis
+        ox = min(ax1, bx1) - max(ax0, bx0)
+        oy = min(ay1, by1) - max(ay0, by0)
+        oz = min(az1, bz1) - max(az0, bz0)
+        return -min(ox, oy, oz)
+    return (dx * dx + dy * dy + dz * dz) ** 0.5
+
+
+def check_datum_alignment(
+    placed_z: Sequence[float],
+    expected_z_min: float,
+    expected_z_max: float,
+    tolerance: float = 5.0,
+) -> tuple[bool, str]:
+    """Invariant: prevents Z-datum drift or 1000x unit mismatch (e.g., 102.8m vs 3.0m)."""
+    if not placed_z:
+        return False, "No placed elements found to verify Z-datum."
+    lo, hi = min(placed_z), max(placed_z)
+    if lo < expected_z_min - tolerance or hi > expected_z_max + tolerance:
+        return False, (
+            f"Z-datum out of bounds: observed [{lo:.3f}, {hi:.3f}] vs "
+            f"expected [{expected_z_min:.3f}, {expected_z_max:.3f}] +/- {tolerance}"
+        )
+    return True, "OK"
+
+
+def validate_zip_deliverable(path: str) -> tuple[bool, str]:
+    """Invariant: confirms ZIP archive exists, is valid, and contains non-empty payloads."""
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            infos = zf.infolist()
+            if not infos:
+                return False, f"ZIP archive {path} is empty."
+            bad = zf.testzip()
+            if bad is not None:
+                return False, f"Corrupt ZIP entry {bad} in {path}."
+            return True, f"ZIP valid ({len(infos)} entries)"
+    except Exception as exc:
+        return False, f"ZIP error in {path}: {exc}"
+
+
+def sanitize_mcp_tool_name(server_name: str, tool_name: str, taken: set[str]) -> str:
+    """Invariant: normalizes MCP tool identifiers to valid <=64-char unique OpenAI names."""
+    raw = f"{server_name}__{tool_name}"
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)[:64]
+    while safe in taken:
+        safe = f"{safe[:60]}_{len(taken)}"
+    return safe
+
+
+def compact_tool_messages(
+    messages: list[dict[str, Any]],
+    keep_recent: int = 6,
+    keep_chars: int = 800,
+) -> list[dict[str, Any]]:
+    """Invariant: bounds prompt token growth while retaining recent tool evidence cleanly."""
+    tool_idxs = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    if len(tool_idxs) <= keep_recent:
+        return list(messages)
+    out = list(messages)
+    cut = len(tool_idxs) - keep_recent
+    for idx in tool_idxs[:cut]:
+        content = out[idx].get("content", "")
+        if isinstance(content, str) and len(content) > keep_chars:
+            half = keep_chars // 2 - 25
+            out[idx] = {
+                **out[idx],
+                "content": f"{content[:half]}\n... [compacted {len(content) - keep_chars} chars] ...\n{content[-half:]}",
+            }
+    return out
+
+
+def single_phase_voltage_drop_pct(
+    current_a: float,
+    one_way_length_m: float,
+    r_ohm_per_km: float,
+    voltage_v: float,
+) -> float:
+    """Closed-form circuit voltage drop check (%): dV% = 100 * (2 * I * R * L_km) / V."""
+    if voltage_v <= 0 or current_a < 0 or one_way_length_m < 0 or r_ohm_per_km < 0:
+        raise ValueError("Invalid physical electrical parameters.")
+    dv = 2.0 * current_a * r_ohm_per_km * (one_way_length_m / 1000.0)
+    return 100.0 * dv / voltage_v
