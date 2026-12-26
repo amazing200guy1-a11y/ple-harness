@@ -269,7 +269,7 @@ WORKER = """You are an expert licensed engineer executing a task in a Linux cont
 Strict Rules:
 1. GROUND TRUTH ONLY: Build directly from real input coordinates, units, datums, and spreadsheets in Preflight/files. Never invent fake building dimensions or guess coordinates.
 2. VALID IFCs ALWAYS: When building IFC4 models in `ifcopenshell`, use valid IFC4 entities (use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` — NEVER put raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`!), and ALWAYS run `ifcopenshell.validate.validate(model, json_logger())` inside Python until `0` schema errors remain!
-3. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Double-check unit conversions (`mm <-> m`, `kips <-> lbs`, `gpm <-> L/s`).
+3. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Verified engineering formulas are pre-installed in `/tmp/ep_formulas.py` (`import sys; sys.path.append('/tmp'); import ep_formulas as ep`). Double-check unit conversions (`mm <-> m`, `kips <-> lbs`, `gpm <-> L/s`).
 4. Keep tool output compact so tokens stay lean. When verified, reply concisely without calling tools.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}). Do NOT modify deliverable files.
@@ -367,6 +367,16 @@ class HarnessContext:
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.direct_mcp_tools: list[dict[str, Any]] = []
     self.mcp_prompt = ""
+
+  async def inject_formulas(self) -> None:
+    try:
+      src = posixpath.join(posixpath.dirname(__file__), "ep_formulas.py")
+      if os.path.exists(src):
+        data = open(src, encoding="utf-8").read()
+        await self.session.write_file("/tmp/ep_formulas.py", data)
+        await self.session.log(f"Injected /tmp/ep_formulas.py ({len(data)} B)")
+    except Exception as exc:
+      await self.session.log(f"inject_formulas skipped: {exc}")
 
   async def run_probe(self, label: str, script: str) -> str:
     try:
@@ -552,6 +562,7 @@ async def run_agent(
 async def solve(session: taskbridge.Session) -> str:
   ctx = HarnessContext(session)
   await ctx.connect_mcp()
+  await ctx.inject_formulas()
   preflight = await ctx.run_probe("PREFLIGHT", PREFLIGHT_PY)
 
   total = session.time_left()

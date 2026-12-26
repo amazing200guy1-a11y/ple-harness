@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 import invariants as inv
+import ep_formulas as ep
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +66,25 @@ class EngineeringInvariantsTests(unittest.TestCase):
         comp = inv.compact_tool_messages(msgs, keep_recent=4, keep_chars=500)
         self.assertLess(len(comp[1]["content"]), 600)
         self.assertEqual(len(comp[-1]["content"]), 3000)
+
+    def test_invariant_7_discipline_engineering_formulas(self):
+        # Structural/Civil: Terzaghi + 1D OC clay consolidation
+        q_ult, q_all = ep.terzaghi_bearing_capacity(c=20.0, gamma=18.0, depth_df=1.5, width_b=2.0, nc=17.69, nq=7.44, ngamma=3.64, shape="square")
+        self.assertGreater(q_ult, 600.0)
+        self.assertAlmostEqual(q_all, q_ult / 3.0)
+        sc_m, sc_mm = ep.consolidation_settlement(h_m=4.0, e0=0.8, cc=0.30, cr=0.06, sigma0=80.0, d_sigma=60.0, sigma_p=100.0)
+        self.assertGreater(sc_mm, 100.0)
+        ok_eq, _, _ = ep.equilibrium_residual([[0, 0, -100], [0, 0, 100]])
+        self.assertTrue(ok_eq)
+        # Mechanical: Darcy-Weisbach & NPV
+        hf, dp = ep.darcy_weisbach_loss(f=0.02, length_m=100.0, diam_m=0.2, vel_ms=2.0)
+        self.assertGreater(dp, 15.0)
+        self.assertGreater(ep.npv_lifecycle_cost(100000.0, 5000.0, 10, 0.05), 130000.0)
+        # Electrical: 3-phase current & voltage drop
+        amps = ep.three_phase_current_a(100.0, 480.0, pf=0.85)
+        self.assertAlmostEqual(amps, 141.49, places=1)
+        dv = ep.three_phase_voltage_drop_pct(amps, 100.0, 0.3, 0.1, 480.0, pf=0.85)
+        self.assertLess(dv, 3.0)
 
 
 if __name__ == "__main__":
