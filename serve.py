@@ -375,8 +375,8 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                         import openpyxl
                         wb = openpyxl.load_workbook(io.BytesIO(zf.read(zn)), read_only=True, data_only=True)
                         n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
-                        if n_rows < 9:
-                            errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=8 verified rows")
+                        if n_rows < 15:
+                            errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=14 distinct verified rows")
     except Exception as exc:
         errors.append(f"Corrupt ZIP {fp}: {exc}")
 
@@ -391,8 +391,8 @@ if xlsx_files:
             bad_hits = []
             if "constraint_register" in os.path.basename(fp).lower() and ("/output/" in fp or "/submission/" in fp):
                 n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
-                if n_rows < 9:
-                    errors.append(f"Incomplete constraint_register ({max(0, n_rows-1)} rows) in {fp} — sweep ALL subfolders for >=8 verified rows")
+                if n_rows < 15:
+                    errors.append(f"Incomplete constraint_register ({max(0, n_rows-1)} rows) in {fp} — sweep ALL subfolders for >=14 distinct verified rows")
             for sn in wb.sheetnames:
                 ws = wb[sn]
                 for r_idx, row in enumerate(ws.iter_rows(values_only=True), 1):
@@ -424,7 +424,7 @@ WORKER = """You are an expert licensed engineer executing a task in a Linux cont
 Strict Rules:
 1. ZERO WASTED FILE TURNS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read any untouched subfolder in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs at once), and inspect PNG/JPG drawings via `read_image`.
 2. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings!
-3. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layers in `templates/`. For `constraint_register.xlsx`, sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `drawings/`, `schedules/`) so EVERY distinct governing document & limit has an exact verified row (`precision >= 0.60` AND high family recall — zero duplicate padding, zero guessed rows).
+3. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layers in `templates/`. NEVER write tiny placeholder CSVs on Pass 1 — parse ALL real XML/CSV/DXF/schedule rows immediately. For `constraint_register.xlsx`, sweep EVERY subfolder so EVERY distinct governing document & limit has a verified row (`>= 14` unique rows minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Write and run ONE comprehensive Python script via `bash` that solves the physics, writes a complete working first version of the deliverable (`output/submission.zip`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + schemas. Target <= 15 total tool calls!
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
