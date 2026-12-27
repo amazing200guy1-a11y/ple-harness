@@ -57,7 +57,8 @@ RESULT_CHARS = 7_500
 COMPACT_KEEP_CHARS = 700
 MAX_NUDGES = 3
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "35000"))
+_IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "35000"))
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 CACHE_MARK = "claude" in MODEL.lower()
@@ -223,7 +224,18 @@ for entry in out["files"]:
         except Exception as exc:
             out["docs"].append({"path": fp, "error": str(exc)})
 
-print(json.dumps(out, indent=1)[:22000])
+with open("/tmp/preflight_manifest.json", "w", encoding="utf-8") as _mf:
+    json.dump(out, _mf, indent=1)
+
+digest = {
+    "cwd": out["cwd"],
+    "tools": out["tools"],
+    "manifest_file": "/tmp/preflight_manifest.json",
+    "file_count": len(out["files"]),
+    "files": out["files"][:60],
+    "key_previews": {d["path"]: d.get("preview", "")[:400] for d in out["docs"][:4] if d.get("preview")},
+}
+print(json.dumps(digest, indent=1)[:3500])
 """
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.
@@ -657,11 +669,17 @@ async def ask_model(session: taskbridge.Session, messages: list[dict[str, Any]],
         compact_history(messages, keep_recent=3)
         continue
       raise
-    except (openai.RateLimitError, openai.APITimeoutError, openai.InternalServerError, openai.APIConnectionError) as exc:
+    except (openai.RateLimitError, openai.APITimeoutError, openai.InternalServerError, openai.APIConnectionError, openai.APIStatusError) as exc:
+      if isinstance(exc, openai.APIStatusError) and getattr(exc, "status_code", None) not in (413, 429, 500, 502, 503, 504):
+        raise
+      if getattr(exc, "status_code", None) == 413:
+        compact_history(messages, keep_recent=2)
+        kwargs["messages"] = marked(messages)
       if wait is None:
         raise
-      await session.log(f"Retry {attempt + 1} after {wait}s: {exc}")
-      await asyncio.sleep(wait)
+      delay = 65 if getattr(exc, "status_code", None) == 413 else wait
+      await session.log(f"Retry {attempt + 1} after {delay}s: {exc}")
+      await asyncio.sleep(delay)
   raise RuntimeError("Exhausted model retries")
 
 
