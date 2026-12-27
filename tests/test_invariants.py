@@ -140,6 +140,8 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertFalse(ok_bad)
         ok_good, _ = inv.audit_memo_citations("Per Sheet A-101 and ASCE 7, beam deflection is 12.5 mm (< 18 mm).")
         self.assertTrue(ok_good)
+        ok_land, _ = inv.audit_memo_citations("Per TM-22-500041 Condition 14 and L-1 Note 6, 4,160 linear feet needs 208 trees.")
+        self.assertTrue(ok_land)
 
         hits = inv.extract_expected_deliverables("Write output to `/filesystem/task/output/submission.zip` and `solution.py`.")
         self.assertIn("output/submission.zip", hits)

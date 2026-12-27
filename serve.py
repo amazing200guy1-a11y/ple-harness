@@ -255,10 +255,10 @@ digest = {
     "digest_file": "/tmp/project_digest.txt",
     "file_count": len(out["files"]),
     "templates": templates[:20],
-    "files": out["files"][:60],
+    "files": [os.path.relpath(f.rsplit(" (", 1)[0], task_root) for f in out["files"][:140]],
     "key_previews": {d["path"]: d.get("preview", "")[:350] for d in out["docs"][:4] if d.get("preview")},
 }
-print(json.dumps(digest, indent=1)[:3500])
+print(json.dumps(digest, indent=1)[:5500])
 if project_digest:
     print("\n=== AUTO PROJECT DIGEST ===\n" + project_digest[:4500])
 """
@@ -681,8 +681,13 @@ class HarnessContext:
           cmd = (
               "python3 -c "
               + json.dumps(
-                  "import pymupdf; doc=pymupdf.open(" + repr(rpath) + "); "
-                  "print('\\n'.join(f'=== Page {i+1} ===\\n'+p.get_text() for i,p in enumerate(doc[:12])))"
+                  "fp=" + repr(rpath) + "\n"
+                  "try:\n"
+                  " import pymupdf; doc=pymupdf.open(fp); "
+                  "print('\\n'.join(f'=== Page {i+1} ===\\n'+p.get_text() for i,p in enumerate(doc[:12])))\n"
+                  "except ImportError:\n"
+                  " import pypdf; rd=pypdf.PdfReader(fp); "
+                  "print('\\n'.join(f'=== Page {i+1} ===\\n'+(rd.pages[i].extract_text() or '') for i in range(min(12, len(rd.pages)))))"
               )
           )
           r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)

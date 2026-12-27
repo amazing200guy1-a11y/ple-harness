@@ -477,9 +477,14 @@ def batch_read_project(root_dir: str, max_chars: int = 12000, per_file_chars: in
             body = ""
             try:
                 if low.endswith(".pdf"):
-                    import pymupdf
-                    doc = pymupdf.open(fp)
-                    body = "\n".join(p.get_text("text") for p in doc[:6])
+                    try:
+                        import pymupdf
+                        doc = pymupdf.open(fp)
+                        body = "\n".join(p.get_text("text") for p in doc[:6])
+                    except ImportError:
+                        import pypdf
+                        rd = pypdf.PdfReader(fp)
+                        body = "\n".join((rd.pages[i].extract_text() or "") for i in range(min(6, len(rd.pages))))
                 elif low.endswith(".docx"):
                     import docx
                     d = docx.Document(fp)

@@ -155,12 +155,16 @@ def snip_tool_output(text: str, head: int = 1500, tail: int = 1500) -> str:
 
 
 _CITATION_RE = re.compile(
-    r"\b(?:[AEFMCSG]-\d{3}|Sheet\s+\d+|Section\s+[\d.]+|Spec\s+[\d\s]+|"
-    r"ASCE|IBC|NEC|NFPA|ACI|ASHRAE|AISC|IEEE)\b",
+    r"(?:\b(?:[AEFMCSG]-\d{1,3}|[A-Z]{2,}-\d+(?:-\d+)*|Sheet\s+[A-Z]?\d+|"
+    r"Condition\s+\d+|Section\s+[\d.]+|Spec\s+[\d\s]+|Note\s+\d+|"
+    r"ASCE|IBC|NEC|NFPA|ACI|ASHRAE|AISC|IEEE|UFC)\b|§\s*\d+)",
     re.IGNORECASE,
 )
 _NUMERIC_UNIT_RE = re.compile(
-    r"\b\d+(?:\.\d+)?\s*(?:%|mm|cm|m|ft|in|kN|N|MPa|kPa|psi|psf|kW|MW|W|A|V|gpm|L/s|cfm|BTU)\b"
+    r"(?:\$\s*\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s*"
+    r"(?:%|mm|cm|m|ft|feet|linear\s+feet|LF|SF|CY|acres?|in|kN|N|MPa|kPa|psi|psf|"
+    r"kW|MW|W|A|V|gpm|L/s|cfm|BTU|tons?|trees?|min|minutes?|days?|hours?)\b)",
+    re.IGNORECASE,
 )
 
 
