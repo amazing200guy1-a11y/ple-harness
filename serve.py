@@ -53,12 +53,12 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is up for this step. Stop and reply with your final answer.",
 }
-RESULT_CHARS = 7_500
-COMPACT_KEEP_CHARS = 700
+RESULT_CHARS = 6_500
+COMPACT_KEEP_CHARS = 450
 MAX_NUDGES = 3
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 _IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "35000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "12000"))
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 CACHE_MARK = "claude" in MODEL.lower()
@@ -70,13 +70,13 @@ CONTEXT_FULL = re.compile(
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
-PLAN_SHARE = 0.12
-CHECK_SHARE = 0.25
+PLAN_SHARE = 0.10
+CHECK_SHARE = 0.22
 MIN_STEP_SEC = 120
 MAX_FIX_ROUNDS = 3
-MAX_PLAN_TURNS = 10
+MAX_PLAN_TURNS = 8
 MAX_WORK_TURNS = 45
-MAX_VERIFY_TURNS = 12
+MAX_VERIFY_TURNS = 8
 
 client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 
@@ -389,11 +389,11 @@ Respond quickly (ideally <= 4 tool calls) with a sharp plan:
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
 Strict Rules:
 1. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing project documents (`task_root/project/`, `specs/`, `correspondence/`, `.ifc`, scans, `.csv`). As-built 2026 IFC/scans and latest revisions override superseded drawings!
-2. EXACT TEMPLATES & HIGH-PRECISION CONSTRAINT REGISTERS: If `templates/` exists, match its exact worksheets, column headers, and CAD layers. For `constraint_register.xlsx`, file ONLY clauses & numeric values you verified verbatim (to pass precision >= 0.60 and cover all required constraint families) — NEVER fabricate or guess rows!
+2. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: If `templates/` exists, match its exact worksheets, column headers, and CAD layers. For `constraint_register.xlsx`, sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `drawings/`, `schedules/`) so EVERY distinct governing document, equipment/procurement limit, thermal/site condition, termination rating, and code clause has an exact verified row (zero duplicate padding, zero guessed rows — covers both `precision >= 0.60` AND high family recall!).
 3. EARLY DELIVERABLE MILESTONE: Write a complete working first version of the required deliverable file (e.g., `output/submission.zip`, `output/model.ifc`, `solution.py`) within your first 15 tool calls, then verify & refine it in place.
 4. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 5. COMPUTE WITH PYTHON: Calculate all physics, routings, finite-element/diaphragm checks, clashes, settlements, voltage drops, and costs in code (`/tmp/ep_formulas.py` has unit conversions, 3D orthogonal clash-free `route_orthogonal_3d`, and `check_physical_sanity`).
-6. Keep tool output compact. For written engineering memos (`final_message`), explicitly cite sheet/section IDs, quantitative calculations, governing codes, and resolved conflicts.{mcp}"""
+6. DESIGN BASIS & MEMOS: Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, governing constraints, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
 You MUST run read-only Python checks via bash to verify:
@@ -776,7 +776,7 @@ async def run_agent(
         parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
       ctx.pending_images.clear()
       messages.append({"role": "user", "content": parts})
-    compact_history(messages, keep_recent=6)
+    compact_history(messages, keep_recent=4)
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
