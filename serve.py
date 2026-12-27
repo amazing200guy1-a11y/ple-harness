@@ -32,7 +32,9 @@ Stage-2 Pareto Architecture:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import mimetypes
 import os
 import posixpath
 import re
@@ -316,12 +318,12 @@ A Zero-Token Preflight JSON scan of the workspace is provided below — use it d
 Do NOT create or modify any deliverable files during planning.
 Respond quickly (ideally <= 4 tool calls) with a sharp plan:
 1. Exact deliverable paths & formats.
-2. Extracted ground-truth parameters, coordinate datum, units (e.g. mm vs m), and governing equations/code clauses.
+2. Extracted ground-truth parameters, coordinate datum, units (e.g. mm vs m), and governing equations/code clauses. If input files include `.png`/`.jpg` drawing sheets, call `read_image` to inspect them visually — NEVER guess dimensions.
 3. Exact mathematical & physical verification checks the engineer must pass in Python (for IFC tasks: remind the engineer to run `ifcopenshell.validate.validate()` and test `solution.py` explicitly).{mcp}"""
 
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}).
 Strict Rules:
-1. GROUND TRUTH ONLY: Build directly from real input coordinates, units, datums, and spreadsheets in Preflight/files. Never invent fake building dimensions or guess coordinates.
+1. GROUND TRUTH ONLY: Build directly from real input coordinates, units, datums, drawing sheets (`read_image` for PNG/JPG blueprints), and spreadsheets in Preflight/files. Never invent fake building dimensions or guess coordinates.
 2. VALID IFCs ALWAYS: When building IFC4 models in `ifcopenshell`, use valid IFC4 entities (use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` — NEVER put raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`!), and ALWAYS run `ifcopenshell.validate.validate(model, json_logger())` inside Python until `0` schema errors remain!
 3. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Verified engineering formulas are pre-installed in `/tmp/ep_formulas.py` (`import sys; sys.path.append('/tmp'); import ep_formulas as ep`). Double-check unit conversions (`mm <-> m`, `kips <-> lbs`, `gpm <-> L/s`).
 4. Keep tool output compact so tokens stay lean. When verified, reply concisely without calling tools.{mcp}"""
@@ -352,7 +354,8 @@ def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
 
 READ_TOOLS = [
     tool_def("bash", "Run a read-only bash command in the task container.", command="Shell command"),
-    tool_def("read_file", "Read a file inside the task container.", path="Absolute or workdir-relative path"),
+    tool_def("read_file", "Read a text file inside the task container.", path="Absolute or workdir-relative path"),
+    tool_def("read_image", "Inspect a PNG/JPG drawing sheet or image visually via multimodal vision.", path="Absolute or workdir-relative image path"),
     tool_def(
         "run_formula",
         "Spinal-Cord typed dispatcher to deterministic ep_formulas.py CPU kernels (convert_unit, terzaghi_bearing_capacity, consolidation_settlement, equilibrium_residual, aabb_clearance_mm, darcy_weisbach_loss, npv_lifecycle_cost, three_phase_current_a, three_phase_voltage_drop_pct).",
@@ -427,6 +430,7 @@ class HarnessContext:
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.direct_mcp_tools: list[dict[str, Any]] = []
     self.mcp_prompt = ""
+    self.pending_images: list[tuple[str, str, str]] = []
 
   async def inject_formulas(self) -> None:
     try:
@@ -505,6 +509,14 @@ class HarnessContext:
       if name == "read_file":
         data = await self.session.read_file(self.resolve_path(args["path"]))
         return clip(data.decode("utf-8", errors="replace"))
+      if name == "read_image":
+        rpath = self.resolve_path(args["path"])
+        data = await self.session.read_file(rpath)
+        mime, _ = mimetypes.guess_type(rpath)
+        mime = mime if mime and mime.startswith("image/") else "image/png"
+        b64 = base64.b64encode(data).decode("ascii")
+        self.pending_images.append((args["path"], mime, b64))
+        return f"OK: loaded image {args['path']} ({len(data)} bytes, {mime}). Inspect the attached image below."
       if name == "write_file":
         await self.session.write_file(self.resolve_path(args["path"]), args["content"])
         return f"OK: wrote {len(args['content'])} bytes to {args['path']}"
@@ -626,6 +638,15 @@ async def run_agent(
       await ctx.session.log(f"{call['function']['name']} {call['function']['arguments'][:160]}")
       res = await ctx.run_tool(call["function"])
       messages.append({"role": "tool", "tool_call_id": call["id"], "content": res})
+    if ctx.pending_images:
+      parts: list[dict[str, Any]] = [
+          {"type": "text", "text": "Attached drawing/image(s) from read_image — extract exact coordinates, labels, and clearances:"}
+      ]
+      for label, mime, b64 in ctx.pending_images:
+        parts.append({"type": "text", "text": f"[Image: {label}]"})
+        parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+      ctx.pending_images.clear()
+      messages.append({"role": "user", "content": parts})
     compact_history(messages, keep_recent=6)
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
