@@ -227,15 +227,20 @@ for entry in out["files"]:
 with open("/tmp/preflight_manifest.json", "w", encoding="utf-8") as _mf:
     json.dump(out, _mf, indent=1)
 
+task_mds = [f.rsplit(" (", 1)[0] for f in out["files"] if os.path.basename(f.rsplit(" (", 1)[0]) == "task.md"]
+task_root = os.path.dirname(task_mds[0]) if task_mds else out["cwd"]
+templates = [f.rsplit(" (", 1)[0] for f in out["files"] if "/templates/" in f.rsplit(" (", 1)[0]]
 digest = {
     "cwd": out["cwd"],
+    "task_root": task_root,
     "tools": out["tools"],
     "manifest_file": "/tmp/preflight_manifest.json",
     "file_count": len(out["files"]),
+    "templates": templates[:20],
     "files": out["files"][:60],
     "key_previews": {d["path"]: d.get("preview", "")[:400] for d in out["docs"][:4] if d.get("preview")},
 }
-print(json.dumps(digest, indent=1)[:3500])
+print(json.dumps(digest, indent=1)[:3800])
 """
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.
@@ -373,29 +378,31 @@ if xlsx_files:
 print(json.dumps({"passed": len(errors) == 0, "checked": checked[:20], "errors": errors[:15]}, indent=1))
 """
 
-PLANNER = """You are a principal engineering planner in a Linux container with no internet access (bash starts in {workdir}).
-A Zero-Token Preflight JSON scan of the workspace is provided below — use it directly and do NOT waste turns re-listing directories.
+PLANNER = """You are a principal engineering planner in a Linux container with no internet access (bash starts in {workdir}; `task_root` is in Preflight).
+A Zero-Token Preflight JSON scan of the workspace is provided below (`/tmp/preflight_manifest.json` holds extra schemas) — do NOT waste turns re-listing directories.
 Do NOT create or modify any deliverable files during planning.
 Respond quickly (ideally <= 4 tool calls) with a sharp plan:
-1. Exact deliverable paths & formats.
-2. Extracted ground-truth parameters, coordinate datum, units (e.g. mm vs m), and governing equations/code clauses. If input files include `.png`/`.jpg` drawing sheets, call `read_image` to inspect them visually — NEVER guess dimensions.
-3. Exact mathematical & physical verification checks the engineer must pass in Python (for IFC tasks: remind the engineer to run `ifcopenshell.validate.validate()` and test `solution.py` explicitly).{mcp}"""
+1. Exact deliverable paths & formats, inspecting every starter schema in `templates/` if present.
+2. Governing documents & conflict resolution: identify latest revisions (`Rev2 > Rev0`), **as-built IFC models / point-cloud scans overriding older drawings**, and AHJ/RFI overrides. Read governing PDFs/CSVs cleanly via `read_file` or `read_image` — NEVER guess dimensions.
+3. Exact mathematical, unit (`mm vs m`, `kips vs lbs`), and verification criteria — including every constraint family needed for `constraint_register.xlsx` (ONLY exact verified clauses & values, never guessed rows).{mcp}"""
 
-WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}).
+WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
 Strict Rules:
-1. GROUND TRUTH ONLY: Build directly from real input coordinates, units, datums, drawing sheets (`read_image` for PNG/JPG blueprints), and spreadsheets in Preflight/files. Never invent fake building dimensions or guess coordinates.
-2. EARLY DELIVERABLE MILESTONE: Write a complete working first version of the required deliverable file (e.g., `output/submission.zip`, `output/model.ifc`, `solution.py`) within your first 12–15 tool calls, then verify & refine it in place. Never exhaust your turn budget without writing the deliverable file!
-3. VALID IFCs ALWAYS: When building IFC4 models in `ifcopenshell`, use valid IFC4 entities (use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` — NEVER put raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`!), and ALWAYS run `ifcopenshell.validate.validate(model, json_logger())` inside Python until `0` schema errors remain!
-4. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Verified engineering formulas + 3D orthogonal clash-free router + physical sanity checks are pre-installed in `/tmp/ep_formulas.py` (`import sys; sys.path.append('/tmp'); import ep_formulas as ep`) and via `run_formula`.
-5. Keep tool output compact so tokens stay lean. When verified, reply with a thorough cited summary without calling tools.{mcp}"""
+1. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing project documents (`task_root/project/`, `specs/`, `correspondence/`, `.ifc`, scans, `.csv`). As-built 2026 IFC/scans and latest revisions override superseded drawings!
+2. EXACT TEMPLATES & HIGH-PRECISION CONSTRAINT REGISTERS: If `templates/` exists, match its exact worksheets, column headers, and CAD layers. For `constraint_register.xlsx`, file ONLY clauses & numeric values you verified verbatim (to pass precision >= 0.60 and cover all required constraint families) — NEVER fabricate or guess rows!
+3. EARLY DELIVERABLE MILESTONE: Write a complete working first version of the required deliverable file (e.g., `output/submission.zip`, `output/model.ifc`, `solution.py`) within your first 15 tool calls, then verify & refine it in place.
+4. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
+5. COMPUTE WITH PYTHON: Calculate all physics, routings, finite-element/diaphragm checks, clashes, settlements, voltage drops, and costs in code (`/tmp/ep_formulas.py` has unit conversions, 3D orthogonal clash-free `route_orthogonal_3d`, and `check_physical_sanity`).
+6. Keep tool output compact. For written engineering memos (`final_message`), explicitly cite sheet/section IDs, quantitative calculations, governing codes, and resolved conflicts.{mcp}"""
 
-VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}). Do NOT modify deliverable files.
+VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
 You MUST run read-only Python checks via bash to verify:
-1. Exact deliverable paths exist, match required formats, and pass Zero-Token Post-Flight checks.
-2. Ground-truth units, coordinate Z-datum, and ALL required rows/consumers/equipment match the input files (zero skipped consumers, zero hallucinated dimensions).
-3. Key mathematical quantities, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
+1. Exact deliverable paths exist, match `templates/` schemas/formats, and pass Zero-Token Post-Flight checks.
+2. As-built IFC/scan geometry, governing revision parameters, Z-datum, units, and ALL rows/consumers match the governing project files (not superseded drawings).
+3. If `constraint_register.xlsx` is required, verify its rows actually quote valid document clauses and numeric values present in the corpus (flag any vague/guessed rows!).
+4. Key mathematical quantities, equilibrium/cost bounds, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
 If EVERY check passes cleanly, reply with the single word PASS and nothing else.
-Otherwise reply with a numbered list of concrete defects (paths, values, clashes, or formula errors).{mcp}"""
+Otherwise reply with a numbered list of concrete defects (paths, mismatched values, missing constraint families, clashes, or formula errors).{mcp}"""
 
 
 def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
@@ -824,9 +831,15 @@ async def solve(session: taskbridge.Session) -> str:
     except Exception:
       pass
 
+    verdict = ""
     if not post_ok:
       verdict = f"Zero-Token Post-Flight Validator FAILED:\n{post_raw}"
-    else:
+    elif not expected_deliverables:
+      import invariants as inv
+      cite_ok, cite_msg = inv.audit_memo_citations(summary)
+      if not cite_ok:
+        verdict = f"Zero-Token Memo Citation Gate FAILED: {cite_msg}"
+    if not verdict:
       verify_msgs = [
           {"role": "system", "content": VERIFIER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
           {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Preflight\n```json\n{preflight}\n```\n\n## Post-Flight Checks\n```json\n{post_raw}\n```\n\n## Plan\n{plan}\n\n## Engineer Summary\n{summary}"},
