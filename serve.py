@@ -568,7 +568,44 @@ class HarnessContext:
           out += "\n[TIMED OUT]"
         return clip(out)
       if name == "read_file":
-        data = await self.session.read_file(self.resolve_path(args["path"]))
+        rpath = self.resolve_path(args["path"])
+        low = rpath.lower()
+        if low.endswith(".pdf"):
+          cmd = (
+              "python3 -c "
+              + json.dumps(
+                  "import pymupdf; doc=pymupdf.open(" + repr(rpath) + "); "
+                  "print('\\n'.join(f'=== Page {i+1} ===\\n'+p.get_text() for i,p in enumerate(doc[:12])))"
+              )
+          )
+          r = await self.session.exec(cmd, timeout_sec=60)
+          return clip(r.get("output", "") or "Empty PDF")
+        if low.endswith(".docx"):
+          cmd = (
+              "python3 -c "
+              + json.dumps(
+                  "import docx; d=docx.Document(" + repr(rpath) + "); "
+                  "print('\\n'.join(p.text for p in d.paragraphs if p.text.strip())); "
+                  "print('\\n'.join(' | '.join(c.text.strip() for c in row.cells) for t in d.tables for row in t.rows))"
+              )
+          )
+          r = await self.session.exec(cmd, timeout_sec=60)
+          return clip(r.get("output", "") or "Empty DOCX")
+        if low.endswith((".xlsx", ".xlsm")):
+          cmd = (
+              "python3 -c "
+              + json.dumps(
+                  "import openpyxl; wb=openpyxl.load_workbook(" + repr(rpath) + ", read_only=True, data_only=True); "
+                  "print('\\n'.join(f'[{sn}] '+str(list(row)) for sn in wb.sheetnames[:8] for row in list(wb[sn].iter_rows(values_only=True))[:40] if any(row)))"
+              )
+          )
+          r = await self.session.exec(cmd, timeout_sec=60)
+          return clip(r.get("output", "") or "Empty XLSX")
+        if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+          return f"ERROR: {rpath} is an image — call read_image instead of read_file."
+        if low.endswith((".zip", ".tar", ".gz")):
+          return f"ERROR: {rpath} is a binary archive — inspect via bash Python (zipfile/tarfile)."
+        data = await self.session.read_file(rpath)
         return clip(data.decode("utf-8", errors="replace"))
       if name == "read_image":
         rpath = self.resolve_path(args["path"])
