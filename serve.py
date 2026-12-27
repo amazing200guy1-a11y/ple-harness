@@ -650,7 +650,11 @@ async def run_agent(
     compact_history(messages, keep_recent=6)
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
-      messages[-1]["content"] += f"\n[{mins} minutes left for this step]"
+      note = f"[{mins} minutes left for this step]"
+      if isinstance(messages[-1]["content"], list):
+        messages[-1]["content"].append({"type": "text", "text": note})
+      else:
+        messages[-1]["content"] += f"\n{note}"
 
 
 async def solve(session: taskbridge.Session) -> str:
