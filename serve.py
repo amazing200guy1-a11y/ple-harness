@@ -207,6 +207,19 @@ for entry in out["files"]:
         except Exception as exc:
             out["docs"].append({"path": fp, "error": str(exc)})
 
+    elif low.endswith(".dxf"):
+        try:
+            import ezdxf
+            doc = ezdxf.readfile(fp)
+            msp = doc.modelspace()
+            inserts = {}
+            for e in msp.query("INSERT"):
+                bn = getattr(e.dxf, "name", "?")
+                inserts[bn] = inserts.get(bn, 0) + 1
+            out["docs"].append({"path": fp, "dxf_layers": len(doc.layers), "top_blocks": dict(sorted(inserts.items(), key=lambda kv: -kv[1])[:15])})
+        except Exception as exc:
+            out["docs"].append({"path": fp, "error": str(exc)})
+
 print(json.dumps(out, indent=1)[:14000])
 """
 
@@ -228,6 +241,19 @@ for r in search_roots:
             fp = os.path.join(dp, fn)
             if any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
                 output_files.append(fp)
+
+# 0. Auto-mirror /filesystem/<task>/output/* <-> /filesystem/filesystem/<task>/output/* (Dual-Path Cliff Fix)
+import shutil
+for fp in list(output_files):
+    if fp.startswith("/filesystem/") and "/output/" in fp:
+        alt = fp.replace("/filesystem/", "/filesystem/filesystem/", 1) if not fp.startswith("/filesystem/filesystem/") else fp.replace("/filesystem/filesystem/", "/filesystem/", 1)
+        if not os.path.exists(alt) and os.path.exists(fp):
+            try:
+                os.makedirs(os.path.dirname(alt), exist_ok=True)
+                shutil.copy2(fp, alt)
+                checked.append(f"Mirrored dual-path deliverable -> {alt}")
+            except Exception:
+                pass
 
 # 1. Validate Python solution scripts (compile + test run if solution.py)
 for fp in sorted(set(output_files)):
@@ -561,6 +587,7 @@ async def ask_model(session: taskbridge.Session, messages: list[dict[str, Any]],
       "messages": marked(messages),
       "tools": tools,
       "max_tokens": MAX_OUTPUT_TOKENS,
+      "temperature": 0.1,
   }
   if EFFORT:
     kwargs["reasoning_effort"] = EFFORT
@@ -580,6 +607,9 @@ async def ask_model(session: taskbridge.Session, messages: list[dict[str, Any]],
       return out
     except openai.BadRequestError as exc:
       body = str(exc)
+      if "temperature" in body and "temperature" in kwargs:
+        kwargs.pop("temperature", None)
+        continue
       if "reasoning_effort" in body and "reasoning_effort" in kwargs:
         kwargs.pop("reasoning_effort", None)
         continue
