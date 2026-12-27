@@ -74,9 +74,9 @@ PLAN_SHARE = 0.10
 CHECK_SHARE = 0.22
 MIN_STEP_SEC = 120
 MAX_FIX_ROUNDS = 3
-MAX_PLAN_TURNS = 8
-MAX_WORK_TURNS = 45
-MAX_VERIFY_TURNS = 8
+MAX_PLAN_TURNS = 3
+MAX_WORK_TURNS = 40
+MAX_VERIFY_TURNS = 4
 
 client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 
@@ -230,17 +230,31 @@ with open("/tmp/preflight_manifest.json", "w", encoding="utf-8") as _mf:
 task_mds = [f.rsplit(" (", 1)[0] for f in out["files"] if os.path.basename(f.rsplit(" (", 1)[0]) == "task.md"]
 task_root = os.path.dirname(task_mds[0]) if task_mds else out["cwd"]
 templates = [f.rsplit(" (", 1)[0] for f in out["files"] if "/templates/" in f.rsplit(" (", 1)[0]]
+project_digest = ""
+try:
+    import sys
+    sys.path.append("/tmp")
+    import ep_formulas as _ep
+    project_digest = _ep.batch_read_project(task_root, max_chars=7000, per_file_chars=800)
+    with open("/tmp/project_digest.txt", "w", encoding="utf-8") as _df:
+        _df.write(project_digest)
+except Exception as _exc:
+    project_digest = f"[digest error: {_exc}]"
+
 digest = {
     "cwd": out["cwd"],
     "task_root": task_root,
     "tools": out["tools"],
     "manifest_file": "/tmp/preflight_manifest.json",
+    "digest_file": "/tmp/project_digest.txt",
     "file_count": len(out["files"]),
     "templates": templates[:20],
     "files": out["files"][:60],
-    "key_previews": {d["path"]: d.get("preview", "")[:400] for d in out["docs"][:4] if d.get("preview")},
+    "key_previews": {d["path"]: d.get("preview", "")[:350] for d in out["docs"][:4] if d.get("preview")},
 }
-print(json.dumps(digest, indent=1)[:3800])
+print(json.dumps(digest, indent=1)[:3500])
+if project_digest:
+    print("\n=== AUTO PROJECT DIGEST ===\n" + project_digest[:4500])
 """
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.
@@ -379,27 +393,26 @@ print(json.dumps({"passed": len(errors) == 0, "checked": checked[:20], "errors":
 """
 
 PLANNER = """You are a principal engineering planner in a Linux container with no internet access (bash starts in {workdir}; `task_root` is in Preflight).
-A Zero-Token Preflight JSON scan of the workspace is provided below (`/tmp/preflight_manifest.json` holds extra schemas) — do NOT waste turns re-listing directories. Call `batch_read` on `task_root/project` (or key subfolders) to digest governing PDFs/DOCXs/XLSXs in 1 request instead of reading files one-by-one!
-Do NOT create or modify any deliverable files during planning.
-Respond quickly (ideally <= 3 tool calls) with a sharp plan:
-1. Exact deliverable paths & formats, inspecting every starter schema in `templates/` if present.
-2. Governing documents & conflict resolution: identify latest revisions (`Rev2 > Rev0`), **as-built IFC models / point-cloud scans overriding older drawings**, and AHJ/RFI overrides. Read governing PDFs/CSVs cleanly via `batch_read`/`read_file` or `read_image` — NEVER guess dimensions.
-3. Exact mathematical, unit (`mm vs m`, `kips vs lbs`), and verification criteria — including every constraint family needed for `constraint_register.xlsx` (ONLY exact verified clauses & values, never guessed rows).{mcp}"""
+A Zero-Token Preflight JSON + `AUTO PROJECT DIGEST` is ALREADY provided below (`/tmp/preflight_manifest.json` & `/tmp/project_digest.txt` hold extra details).
+Do NOT browse files one-by-one! If key files are missing from `AUTO PROJECT DIGEST`, make AT MOST 1 `batch_read` (or 1 `read_image` for drawing sheets), then write a crisp plan in your next turn (<= 2 tool calls total):
+1. Exact deliverable paths & formats (`templates/` schemas if present).
+2. Governing documents & conflict resolution (`Rev2 > Rev0`, **2026 as-built IFC/scans > superseded drawings**, AHJ/RFI overrides) — NEVER guess dimensions.
+3. Exact mathematical/unit checks & `constraint_register` coverage across all subfolders (ONLY exact verified clauses & values).{mcp}"""
 
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
 Strict Rules:
-1. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing project documents (`task_root/project/`, `specs/`, `correspondence/`, `.ifc`, scans, `.csv`). As-built 2026 IFC/scans and latest revisions override superseded drawings!
-2. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: If `templates/` exists, match its exact worksheets, column headers, and CAD layers. For `constraint_register.xlsx`, sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `drawings/`, `schedules/`) so EVERY distinct governing document, equipment/procurement limit, thermal/site condition, termination rating, and code clause has an exact verified row (zero duplicate padding, zero guessed rows — covers both `precision >= 0.60` AND high family recall!).
-3. EARLY DELIVERABLE MILESTONE: Write a complete working first version of the required deliverable file (e.g., `output/submission.zip`, `output/model.ifc`, `solution.py`) within your first 15 tool calls, then verify & refine it in place.
-4. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
-5. COMPUTE WITH PYTHON: Calculate all physics, routings, finite-element/diaphragm checks, clashes, settlements, voltage drops, and costs in code (`/tmp/ep_formulas.py` has unit conversions, 3D orthogonal clash-free `route_orthogonal_3d`, and `check_physical_sanity`).
-6. DESIGN BASIS & MEMOS: Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, governing constraints, and code compliance.{mcp}"""
+1. ZERO WASTED FILE TURNS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read any untouched subfolder in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs at once), and inspect PNG/JPG drawings via `read_image`.
+2. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings!
+3. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layers in `templates/`. For `constraint_register.xlsx`, sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `drawings/`, `schedules/`) so EVERY distinct governing document & limit has an exact verified row (`precision >= 0.60` AND high family recall — zero duplicate padding, zero guessed rows).
+4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Write and run ONE comprehensive Python script via `bash` that solves the physics, writes a complete working first version of the deliverable (`output/submission.zip`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + schemas. Target <= 15 total tool calls!
+5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
+6. DESIGN BASIS & MEMOS: Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations (`/tmp/ep_formulas.py`), governing constraints, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
-You MUST run read-only Python checks via bash to verify:
+Run AT MOST 1–2 compound read-only Python checks via `bash` to verify:
 1. Exact deliverable paths exist, match `templates/` schemas/formats, and pass Zero-Token Post-Flight checks.
 2. As-built IFC/scan geometry, governing revision parameters, Z-datum, units, and ALL rows/consumers match the governing project files (not superseded drawings).
-3. If `constraint_register.xlsx` is required, verify its rows actually quote valid document clauses and numeric values present in the corpus (flag any vague/guessed rows!).
+3. If `constraint_register.xlsx` is required, verify rows quote valid document clauses & numeric values present in the corpus with high coverage & precision >= 0.60.
 4. Key mathematical quantities, equilibrium/cost bounds, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
 If EVERY check passes cleanly, reply with the single word PASS and nothing else.
 Otherwise reply with a numbered list of concrete defects (paths, mismatched values, missing constraint families, clashes, or formula errors).{mcp}"""
