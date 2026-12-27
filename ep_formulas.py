@@ -7,8 +7,9 @@ unit-safe analytical equations instead of deriving them from memory.
 
 from __future__ import annotations
 
+import heapq
 import math
-from typing import Sequence
+from typing import Any, Sequence
 
 
 UNIT_SCALES_TO_SI: dict[str, float] = {
@@ -156,3 +157,149 @@ def three_phase_voltage_drop_pct(
     sin_phi = math.sqrt(max(0.0, 1.0 - pf * pf))
     dv = math.sqrt(3.0) * current_a * (one_way_m / 1000.0) * (r_ohm_km * pf + x_ohm_km * sin_phi)
     return 100.0 * dv / v_ll
+
+
+# --- Spinal Cord: Physical Sanity Reflex & Deterministic 3D Routing ---
+
+def check_physical_sanity(
+    values: dict[str, float] | None = None,
+    efficiencies: dict[str, float] | None = None,
+    positive_dims: dict[str, float] | None = None,
+    safety_factors: dict[str, float] | None = None,
+    voltage_drop_pct: float | None = None,
+    max_vdrop_pct: float = 3.0,
+) -> tuple[bool, list[str]]:
+    """Deterministic physical sanity reflex (<2ms) catching NaN/Inf, negative dims, and bound violations."""
+    errors: list[str] = []
+    for k, v in (values or {}).items():
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(float(v)):
+            errors.append(f"Non-finite value for {k}: {v!r}")
+    for k, v in (positive_dims or {}).items():
+        if not math.isfinite(float(v)) or float(v) <= 0.0:
+            errors.append(f"Non-positive physical dimension/mass {k}: {v!r}")
+    for k, eta in (efficiencies or {}).items():
+        if not math.isfinite(float(eta)) or not (0.0 <= float(eta) <= 1.0):
+            errors.append(f"Efficiency {k}={eta!r} outside [0.0, 1.0]")
+    for k, sf in (safety_factors or {}).items():
+        if not math.isfinite(float(sf)) or float(sf) < 1.0:
+            errors.append(f"Safety factor {k}={sf!r} < 1.0")
+    if voltage_drop_pct is not None:
+        if not math.isfinite(float(voltage_drop_pct)) or float(voltage_drop_pct) < 0.0 or float(voltage_drop_pct) > max_vdrop_pct:
+            errors.append(f"Voltage drop {voltage_drop_pct:.3f}% exceeds limit {max_vdrop_pct:.3f}%")
+    return (len(errors) == 0), errors
+
+
+def _segment_clears_obstacles(
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    obstacles: Sequence[Sequence[float]],
+    pad: float,
+) -> bool:
+    """True if axis-aligned segment p0->p1 inflated by `pad` clears all obstacle AABBs."""
+    sx0, sy0, sz0 = min(p0[0], p1[0]) - pad, min(p0[1], p1[1]) - pad, min(p0[2], p1[2]) - pad
+    sx1, sy1, sz1 = max(p0[0], p1[0]) + pad, max(p0[1], p1[1]) + pad, max(p0[2], p1[2]) + pad
+    for ox0, oy0, oz0, ox1, oy1, oz1 in obstacles:
+        if sx1 > ox0 and sx0 < ox1 and sy1 > oy0 and sy0 < oy1 and sz1 > oz0 and sz0 < oz1:
+            return False
+    return True
+
+
+def _merge_collinear(pts: list[tuple[float, float, float]]) -> list[list[list[float]]]:
+    """Collapses collinear intermediate nodes into minimal straight axis-aligned segments."""
+    if len(pts) < 2:
+        return []
+    cleaned = [pts[0]]
+    for p in pts[1:]:
+        if p == cleaned[-1]:
+            continue
+        if len(cleaned) >= 2:
+            a, b = cleaned[-2], cleaned[-1]
+            same_x = abs(a[0] - b[0]) < 1e-6 and abs(b[0] - p[0]) < 1e-6
+            same_y = abs(a[1] - b[1]) < 1e-6 and abs(b[1] - p[1]) < 1e-6
+            same_z = abs(a[2] - b[2]) < 1e-6 and abs(b[2] - p[2]) < 1e-6
+            if (same_x and same_y) or (same_x and same_z) or (same_y and same_z):
+                cleaned[-1] = p
+                continue
+        cleaned.append(p)
+    return [[list(cleaned[i]), list(cleaned[i + 1])] for i in range(len(cleaned) - 1)]
+
+
+def route_orthogonal_3d(
+    start: Sequence[float],
+    goal: Sequence[float],
+    obstacles: Sequence[Sequence[float]],
+    half_width_mm: float = 100.0,
+    clearance_mm: float = 10.0,
+    bounds_mm: Sequence[float] | None = None,
+) -> list[list[list[float]]]:
+    """Exact Hanan-grid 3D orthogonal A* router returning clash-free straight segments.
+
+    Raises RuntimeError if no clash-free route exists within bounds.
+    """
+    s = (float(start[0]), float(start[1]), float(start[2]))
+    g = (float(goal[0]), float(goal[1]), float(goal[2]))
+    pad = float(half_width_mm) + float(clearance_mm)
+    obs = [tuple(float(v) for v in o) for o in obstacles]
+
+    xs = {s[0], g[0]}
+    ys = {s[1], g[1]}
+    zs = {s[2], g[2]}
+    for ox0, oy0, oz0, ox1, oy1, oz1 in obs:
+        xs.update((ox0 - pad - 1.0, ox1 + pad + 1.0))
+        ys.update((oy0 - pad - 1.0, oy1 + pad + 1.0))
+        zs.update((oz0 - pad - 1.0, oz1 + pad + 1.0))
+
+    if bounds_mm is not None:
+        bx0, by0, bz0, bx1, by1, bz1 = [float(v) for v in bounds_mm]
+        xs = {x for x in xs if bx0 + pad <= x <= bx1 - pad} | {s[0], g[0]}
+        ys = {y for y in ys if by0 + pad <= y <= by1 - pad} | {s[1], g[1]}
+        zs = {z for z in zs if bz0 + pad <= z <= bz1 - pad} | {s[2], g[2]}
+
+    xv, yv, zv = sorted(xs), sorted(ys), sorted(zs)
+    si = (xv.index(s[0]), yv.index(s[1]), zs_idx := zv.index(s[2]))
+    gi = (xv.index(g[0]), yv.index(g[1]), zv.index(g[2]))
+    _ = zs_idx
+
+    def coord(idx: tuple[int, int, int]) -> tuple[float, float, float]:
+        return (xv[idx[0]], yv[idx[1]], zv[idx[2]])
+
+    def h(idx: tuple[int, int, int]) -> float:
+        p = coord(idx)
+        return abs(p[0] - g[0]) + abs(p[1] - g[1]) + abs(p[2] - g[2])
+
+    pq: list[tuple[float, float, tuple[int, int, int]]] = [(h(si), 0.0, si)]
+    best_g: dict[tuple[int, int, int], float] = {si: 0.0}
+    parent: dict[tuple[int, int, int], tuple[int, int, int] | None] = {si: None}
+    dims = (len(xv), len(yv), len(zv))
+
+    while pq:
+        _, g_cost, cur = heapq.heappop(pq)
+        if cur == gi:
+            path: list[tuple[float, float, float]] = []
+            node: tuple[int, int, int] | None = cur
+            while node is not None:
+                path.append(coord(node))
+                node = parent[node]
+            path.reverse()
+            return _merge_collinear(path)
+        if g_cost > best_g.get(cur, math.inf):
+            continue
+        p0 = coord(cur)
+        for axis, limit in enumerate(dims):
+            for step in (-1, 1):
+                nxt_val = cur[axis] + step
+                if not (0 <= nxt_val < limit):
+                    continue
+                nxt = list(cur)
+                nxt[axis] = nxt_val
+                nxt_t = (nxt[0], nxt[1], nxt[2])
+                p1 = coord(nxt_t)
+                if not _segment_clears_obstacles(p0, p1, obs, pad):
+                    continue
+                ng = g_cost + abs(p1[axis] - p0[axis])
+                if ng < best_g.get(nxt_t, math.inf):
+                    best_g[nxt_t] = ng
+                    parent[nxt_t] = cur
+                    heapq.heappush(pq, (ng + h(nxt_t), ng, nxt_t))
+
+    raise RuntimeError(f"No clash-free orthogonal route found from {s} to {g} with pad={pad}mm")

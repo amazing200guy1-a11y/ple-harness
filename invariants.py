@@ -144,3 +144,47 @@ def single_phase_voltage_drop_pct(
         raise ValueError("Invalid physical electrical parameters.")
     dv = 2.0 * current_a * r_ohm_per_km * (one_way_length_m / 1000.0)
     return 100.0 * dv / voltage_v
+
+
+def snip_tool_output(text: str, head: int = 1500, tail: int = 1500) -> str:
+    """Truncates long stdout/stderr symmetrically while keeping header & trailing diagnostics."""
+    if not isinstance(text, str) or len(text) <= head + tail + 64:
+        return text
+    removed = len(text) - head - tail
+    return f"{text[:head]}\n...[SNIPPED {removed} CHARS]...\n{text[-tail:]}"
+
+
+_CITATION_RE = re.compile(
+    r"\b(?:[AEFMCSG]-\d{3}|Sheet\s+\d+|Section\s+[\d.]+|Spec\s+[\d\s]+|"
+    r"ASCE|IBC|NEC|NFPA|ACI|ASHRAE|AISC|IEEE)\b",
+    re.IGNORECASE,
+)
+_NUMERIC_UNIT_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:%|mm|cm|m|ft|in|kN|N|MPa|kPa|psi|psf|kW|MW|W|A|V|gpm|L/s|cfm|BTU)\b"
+)
+
+
+def audit_memo_citations(text: str) -> tuple[bool, str]:
+    """QA check for rubric-graded memos: requires both drawing/code citations and quantified values."""
+    cites = _CITATION_RE.findall(text or "")
+    nums = _NUMERIC_UNIT_RE.findall(text or "")
+    if not cites or not nums:
+        return False, (
+            f"Memo lacks evidence density (citations={len(cites)}, quantified_values={len(nums)}). "
+            "Cite exact drawing sheets/code sections and quantitative calculations."
+        )
+    return True, f"Verified {len(cites)} citation(s) and {len(nums)} quantified value(s)"
+
+
+def extract_expected_deliverables(instruction: str) -> list[str]:
+    """Zero-token extraction of explicit output deliverable filenames/paths from task instruction."""
+    hits: list[str] = []
+    for pat in (
+        r"(?:output|submission)/[A-Za-z0-9_.\-/]+\.(?:zip|ifc|py|xlsx|csv|json|md|txt|pdf)",
+        r"`([A-Za-z0-9_.\-/]*(?:submission\.zip|model\.ifc|solution\.py))`",
+    ):
+        for m in re.finditer(pat, instruction or ""):
+            val = (m.group(1) if m.lastindex else m.group(0)).strip("` ")
+            if val and val not in hits:
+                hits.append(val)
+    return hits[:10]

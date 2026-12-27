@@ -53,11 +53,11 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is up for this step. Stop and reply with your final answer.",
 }
-RESULT_CHARS = 18_000
-COMPACT_KEEP_CHARS = 800
+RESULT_CHARS = 7_500
+COMPACT_KEEP_CHARS = 700
 MAX_NUDGES = 3
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "55000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "35000"))
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 CACHE_MARK = "claude" in MODEL.lower()
@@ -69,13 +69,13 @@ CONTEXT_FULL = re.compile(
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
-PLAN_SHARE = 0.10
+PLAN_SHARE = 0.12
 CHECK_SHARE = 0.25
 MIN_STEP_SEC = 120
 MAX_FIX_ROUNDS = 3
 MAX_PLAN_TURNS = 10
-MAX_WORK_TURNS = 28
-MAX_VERIFY_TURNS = 10
+MAX_WORK_TURNS = 45
+MAX_VERIFY_TURNS = 12
 
 client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 
@@ -198,12 +198,15 @@ for entry in out["files"]:
                 out["docs"].append({"path": fp, "pages": len(rd.pages), "preview": txt[:1000]})
         except Exception as exc:
             out["docs"].append({"path": fp, "error": str(exc)})
-    elif low.endswith(".docx") and len(out["docs"]) < 6:
+    elif low.endswith(".docx") and len(out["docs"]) < 10:
         try:
             import docx
             d = docx.Document(fp)
-            txt = "\n".join(p.text for p in d.paragraphs[:25] if p.text.strip())
-            out["docs"].append({"path": fp, "paragraphs": len(d.paragraphs), "preview": txt[:1000]})
+            parts = [p.text.strip() for p in d.paragraphs[:45] if p.text.strip()]
+            for t_idx, tbl in enumerate(d.tables[:4]):
+                rows = [" | ".join(c.text.strip()[:40] for c in r.cells) for r in tbl.rows[:12]]
+                parts.append(f"[Table {t_idx}]\n" + "\n".join(rows))
+            out["docs"].append({"path": fp, "paragraphs": len(d.paragraphs), "tables": len(d.tables), "preview": "\n".join(parts)[:2400]})
         except Exception as exc:
             out["docs"].append({"path": fp, "error": str(exc)})
 
@@ -220,27 +223,46 @@ for entry in out["files"]:
         except Exception as exc:
             out["docs"].append({"path": fp, "error": str(exc)})
 
-print(json.dumps(out, indent=1)[:14000])
+print(json.dumps(out, indent=1)[:22000])
 """
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.
 POSTFLIGHT_PY = r"""
 import os, json, glob, subprocess, zipfile, py_compile
 
+EXPECTED_DELIVERABLES = __EXPECTED_DELIVERABLES__
 errors = []
 checked = []
 
 search_roots = list(dict.fromkeys([os.getcwd(), "/app/files", "/filesystem"]))
 output_files = []
+created_deliverables = []
 for r in search_roots:
     if not os.path.exists(r):
         continue
     for dp, dns, fns in os.walk(r):
         dns[:] = [d for d in dns if d not in (".git", "__pycache__", "node_modules", ".venv")]
         for fn in fns:
+            if fn in (".keep", ".DS_Store"):
+                continue
             fp = os.path.join(dp, fn)
             if any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
                 output_files.append(fp)
+            if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip"):
+                created_deliverables.append(fp)
+
+# Check that expected deliverable paths mentioned in instruction actually exist and are non-empty
+if EXPECTED_DELIVERABLES:
+    for req in EXPECTED_DELIVERABLES:
+        bn = os.path.basename(req)
+        hits = [
+            fp for fp in set(output_files + created_deliverables)
+            if (fp.endswith(req) or os.path.basename(fp) == bn) and os.path.exists(fp) and os.path.getsize(fp) > 0
+        ]
+        if not hits:
+            errors.append(f"REQUIRED DELIVERABLE MISSING or EMPTY: {req}")
+        else:
+            checked.append(f"Deliverable present ({os.path.getsize(hits[0])} bytes): {hits[0]}")
 
 # 0. Auto-mirror /filesystem/<task>/output/* <-> /filesystem/filesystem/<task>/output/* (Dual-Path Cliff Fix)
 import shutil
@@ -350,9 +372,10 @@ Respond quickly (ideally <= 4 tool calls) with a sharp plan:
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}).
 Strict Rules:
 1. GROUND TRUTH ONLY: Build directly from real input coordinates, units, datums, drawing sheets (`read_image` for PNG/JPG blueprints), and spreadsheets in Preflight/files. Never invent fake building dimensions or guess coordinates.
-2. VALID IFCs ALWAYS: When building IFC4 models in `ifcopenshell`, use valid IFC4 entities (use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` — NEVER put raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`!), and ALWAYS run `ifcopenshell.validate.validate(model, json_logger())` inside Python until `0` schema errors remain!
-3. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Verified engineering formulas are pre-installed in `/tmp/ep_formulas.py` (`import sys; sys.path.append('/tmp'); import ep_formulas as ep`). Double-check unit conversions (`mm <-> m`, `kips <-> lbs`, `gpm <-> L/s`).
-4. Keep tool output compact so tokens stay lean. When verified, reply concisely without calling tools.{mcp}"""
+2. EARLY DELIVERABLE MILESTONE: Write a complete working first version of the required deliverable file (e.g., `output/submission.zip`, `output/model.ifc`, `solution.py`) within your first 12–15 tool calls, then verify & refine it in place. Never exhaust your turn budget without writing the deliverable file!
+3. VALID IFCs ALWAYS: When building IFC4 models in `ifcopenshell`, use valid IFC4 entities (use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` — NEVER put raw `IfcMeasureWithUnit` inside `IfcUnitAssignment.Units`!), and ALWAYS run `ifcopenshell.validate.validate(model, json_logger())` inside Python until `0` schema errors remain!
+4. COMPUTE WITH PYTHON: Calculate all routings, clashes, loads, settlements, voltage drops, and costs in code. Verified engineering formulas + 3D orthogonal clash-free router + physical sanity checks are pre-installed in `/tmp/ep_formulas.py` (`import sys; sys.path.append('/tmp'); import ep_formulas as ep`) and via `run_formula`.
+5. Keep tool output compact so tokens stay lean. When verified, reply with a thorough cited summary without calling tools.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}). Do NOT modify deliverable files.
 You MUST run read-only Python checks via bash to verify:
@@ -384,7 +407,7 @@ READ_TOOLS = [
     tool_def("read_image", "Inspect a PNG/JPG drawing sheet or image visually via multimodal vision.", path="Absolute or workdir-relative image path"),
     tool_def(
         "run_formula",
-        "Spinal-Cord typed dispatcher to deterministic ep_formulas.py CPU kernels (convert_unit, terzaghi_bearing_capacity, consolidation_settlement, equilibrium_residual, aabb_clearance_mm, darcy_weisbach_loss, npv_lifecycle_cost, three_phase_current_a, three_phase_voltage_drop_pct).",
+        "Spinal-Cord typed dispatcher to deterministic ep_formulas.py CPU kernels (convert_unit, terzaghi_bearing_capacity, consolidation_settlement, equilibrium_residual, aabb_clearance_mm, darcy_weisbach_loss, npv_lifecycle_cost, three_phase_current_a, three_phase_voltage_drop_pct, check_physical_sanity, route_orthogonal_3d).",
         formula="Function name in ep_formulas.py",
         params_json="JSON object of keyword arguments for that formula",
     ),
@@ -553,6 +576,7 @@ class HarnessContext:
             "convert_unit", "terzaghi_bearing_capacity", "consolidation_settlement",
             "equilibrium_residual", "aabb_clearance_mm", "darcy_weisbach_loss",
             "npv_lifecycle_cost", "three_phase_current_a", "three_phase_voltage_drop_pct",
+            "check_physical_sanity", "route_orthogonal_3d",
         }
         if fn_name not in allowed:
           return f"ERROR: unknown formula {fn_name}. Allowed: {sorted(allowed)}"
@@ -612,6 +636,19 @@ async def ask_model(session: taskbridge.Session, messages: list[dict[str, Any]],
         continue
       if "reasoning_effort" in body and "reasoning_effort" in kwargs:
         kwargs.pop("reasoning_effort", None)
+        continue
+      if "image" in body.lower() and any(isinstance(m.get("content"), list) for m in messages):
+        for i, m in enumerate(messages):
+          if isinstance(m.get("content"), list):
+            txt_parts = [p.get("text", "") for p in m["content"] if p.get("type") == "text"]
+            messages[i] = {**m, "content": "\n".join(txt_parts) + "\n[Image omitted: model does not accept image_url]"}
+        kwargs["messages"] = marked(messages)
+        continue
+      if ("max_tokens" in body or "max_completion_tokens" in body) and (kwargs.get("max_tokens", 0) > 8192 or kwargs.get("max_completion_tokens", 0) > 8192):
+        if "max_tokens" in kwargs:
+          kwargs["max_tokens"] = 8192
+        if "max_completion_tokens" in kwargs:
+          kwargs["max_completion_tokens"] = 8192
         continue
       if "max_tokens" in body and "max_completion_tokens" not in kwargs:
         kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
@@ -687,11 +724,18 @@ async def run_agent(
         messages[-1]["content"] += f"\n{note}"
 
 
+def extract_expected_deliverables(instruction: str) -> list[str]:
+  import invariants as inv
+  return inv.extract_expected_deliverables(instruction)
+
+
 async def solve(session: taskbridge.Session) -> str:
   ctx = HarnessContext(session)
   await ctx.connect_mcp()
   await ctx.inject_formulas()
   preflight = await ctx.run_probe("PREFLIGHT", PREFLIGHT_PY)
+  expected_deliverables = extract_expected_deliverables(session.instruction)
+  postflight_script = POSTFLIGHT_PY.replace("__EXPECTED_DELIVERABLES__", repr(expected_deliverables))
 
   total = session.time_left()
   until = lambda share: 0.0 if total is None else total * share
@@ -716,12 +760,12 @@ async def solve(session: taskbridge.Session) -> str:
   for _ in range(MAX_FIX_ROUNDS):
     if not has_time(until(CHECK_SHARE / 2)):
       break
-    # Zero-Token Post-Flight Gate: catch schema/script/ZIP errors at $0 before LLM Verifier
-    post_raw = await ctx.run_probe("POSTFLIGHT", POSTFLIGHT_PY)
-    post_ok = True
+    # Zero-Token Post-Flight Gate: catch missing deliverables & schema/script/ZIP errors at $0 before LLM Verifier
+    post_raw = await ctx.run_probe("POSTFLIGHT", postflight_script)
+    post_ok = False
     try:
       post_data = json.loads(post_raw)
-      post_ok = bool(post_data.get("passed", True))
+      post_ok = bool(post_data.get("passed", False))
     except Exception:
       pass
 
@@ -735,12 +779,14 @@ async def solve(session: taskbridge.Session) -> str:
       verdict = await run_agent(ctx, verify_msgs, read_tools, until(CHECK_SHARE / 2), MAX_VERIFY_TURNS)
 
     await session.log(f"VERIFIER:\n{verdict[:1000]}")
-    if verdict.strip("*_. \r\n\t").upper() in ("", "PASS") or not has_time(WRAP_UP_SEC):
+    cleaned_verdict = verdict.strip("*_. \r\n\t").upper()
+    if (cleaned_verdict == "PASS" or (cleaned_verdict == "" and post_ok and summary.strip())) or not has_time(WRAP_UP_SEC):
       break
+    fix_msg = verdict or "Required deliverable or written engineering summary was empty. Create the complete deliverable file now and write your cited summary."
     work_msgs.append({
         "role": "user",
         "content": (
-            f"Verification caught these exact errors:\n{verdict}\n\n"
+            f"Verification caught these exact errors:\n{fix_msg}\n\n"
             "Fix every error, verify again in Python, and reply with your updated summary."
         ),
     })

@@ -86,6 +86,64 @@ class EngineeringInvariantsTests(unittest.TestCase):
         dv = ep.three_phase_voltage_drop_pct(amps, 100.0, 0.3, 0.1, 480.0, pf=0.85)
         self.assertLess(dv, 3.0)
 
+    def test_invariant_8_physical_sanity_and_orthogonal_3d_router(self):
+        ok, errs = ep.check_physical_sanity(
+            values={"load": 120.0},
+            efficiencies={"pump": 0.85},
+            positive_dims={"diam": 0.15},
+            safety_factors={"bearing": 3.0},
+            voltage_drop_pct=2.1,
+        )
+        self.assertTrue(ok, errs)
+        bad, bad_errs = ep.check_physical_sanity(
+            values={"x": float("nan")},
+            efficiencies={"eta": 1.2},
+            positive_dims={"w": -1.0},
+            safety_factors={"fs": 0.8},
+            voltage_drop_pct=4.5,
+        )
+        self.assertFalse(bad)
+        self.assertEqual(len(bad_errs), 5)
+
+        # Route around a solid column dead-center on Y axis
+        col = (2000.0, -500.0, 2500.0, 3000.0, 500.0, 4000.0)
+        segs = ep.route_orthogonal_3d(
+            start=(0.0, 0.0, 3200.0),
+            goal=(5000.0, 0.0, 3200.0),
+            obstacles=[col],
+            half_width_mm=100.0,
+            clearance_mm=50.0,
+        )
+        self.assertGreaterEqual(len(segs), 3)
+        self.assertEqual(segs[0][0], [0.0, 0.0, 3200.0])
+        self.assertEqual(segs[-1][1], [5000.0, 0.0, 3200.0])
+        for p0, p1 in segs:
+            # Verify every routed segment is strictly axis-aligned & clash-free
+            diffs = sum(1 for i in range(3) if abs(p0[i] - p1[i]) > 1e-6)
+            self.assertEqual(diffs, 1)
+            seg_box = (
+                min(p0[0], p1[0]) - 100.0, min(p0[1], p1[1]) - 100.0, min(p0[2], p1[2]) - 100.0,
+                max(p0[0], p1[0]) + 100.0, max(p0[1], p1[1]) + 100.0, max(p0[2], p1[2]) + 100.0,
+            )
+            self.assertGreaterEqual(inv.aabb_clearance_mm(seg_box, col), 50.0 - 1e-6)
+
+    def test_invariant_9_output_snipping_and_memo_citation_audit(self):
+        long_out = "A" * 2000 + "MIDDLE" + "Z" * 2000
+        snipped = inv.snip_tool_output(long_out, head=1500, tail=1500)
+        self.assertLess(len(snipped), 3100)
+        self.assertIn("SNIPPED", snipped)
+        self.assertTrue(snipped.startswith("AAA"))
+        self.assertTrue(snipped.endswith("ZZZ"))
+
+        ok_bad, _ = inv.audit_memo_citations("Everything looks acceptable overall.")
+        self.assertFalse(ok_bad)
+        ok_good, _ = inv.audit_memo_citations("Per Sheet A-101 and ASCE 7, beam deflection is 12.5 mm (< 18 mm).")
+        self.assertTrue(ok_good)
+
+        hits = inv.extract_expected_deliverables("Write output to `/filesystem/task/output/submission.zip` and `solution.py`.")
+        self.assertIn("output/submission.zip", hits)
+        self.assertIn("solution.py", hits)
+
 
 if __name__ == "__main__":
     unittest.main()
