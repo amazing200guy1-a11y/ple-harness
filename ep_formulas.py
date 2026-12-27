@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import os
 from typing import Any, Sequence
 
 
@@ -303,3 +304,55 @@ def route_orthogonal_3d(
                     heapq.heappush(pq, (ng + h(nxt_t), ng, nxt_t))
 
     raise RuntimeError(f"No clash-free orthogonal route found from {s} to {g} with pad={pad}mm")
+
+
+def batch_read_project(root_dir: str, max_chars: int = 12000, per_file_chars: int = 1200) -> str:
+    """Zero-token single-call digest of governing project PDFs, DOCXs, XLSXs, CSVs, and MDs."""
+    sections: list[str] = []
+    total = 0
+    for dp, dns, fns in os.walk(root_dir):
+        dns[:] = sorted(d for d in dns if d not in (".git", "__pycache__", "node_modules", ".venv", "output", "submission"))
+        for fn in sorted(fns):
+            fp = os.path.join(dp, fn)
+            low = fn.lower()
+            if low in ("task.md", "readme.md") or not low.endswith((".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md")):
+                continue
+            rel = os.path.relpath(fp, root_dir)
+            body = ""
+            try:
+                if low.endswith(".pdf"):
+                    import pymupdf
+                    doc = pymupdf.open(fp)
+                    body = "\n".join(p.get_text("text") for p in doc[:6])
+                elif low.endswith(".docx"):
+                    import docx
+                    d = docx.Document(fp)
+                    lines = [p.text.strip() for p in d.paragraphs[:40] if p.text.strip()]
+                    for t in d.tables[:3]:
+                        lines.extend(" | ".join(c.text.strip()[:35] for c in r.cells) for r in t.rows[:10])
+                    body = "\n".join(lines)
+                elif low.endswith((".xlsx", ".xlsm")):
+                    import openpyxl
+                    wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+                    lines = []
+                    for sn in wb.sheetnames[:4]:
+                        lines.append(f"[{sn}]")
+                        for idx, row in enumerate(wb[sn].iter_rows(values_only=True)):
+                            if idx >= 12:
+                                break
+                            if any(row):
+                                lines.append(str([c for c in row[:12]]))
+                    body = "\n".join(lines)
+                else:
+                    if os.path.getsize(fp) <= 200_000:
+                        with open(fp, encoding="utf-8", errors="replace") as f:
+                            body = f.read(per_file_chars)
+            except Exception as exc:
+                body = f"[read error: {exc}]"
+            chunk = f"=== {rel} ===\n{body.strip()[:per_file_chars]}\n"
+            if total + len(chunk) > max_chars:
+                sections.append(f"...[truncated at {max_chars} chars; read remaining files directly]")
+                return "\n".join(sections)
+            sections.append(chunk)
+            total += len(chunk)
+    return "\n".join(sections)

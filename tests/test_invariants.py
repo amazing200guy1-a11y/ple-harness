@@ -144,6 +144,16 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertIn("output/submission.zip", hits)
         self.assertIn("solution.py", hits)
 
+        with tempfile.TemporaryDirectory() as tmp:
+            p_dir = Path(tmp) / "project"
+            p_dir.mkdir()
+            (p_dir / "criteria.md").write_text("Max voltage drop is 3.0%.", encoding="utf-8")
+            (p_dir / "rates.csv").write_text("item,cost\nwire,12.5\n", encoding="utf-8")
+            digest = ep.batch_read_project(tmp)
+            self.assertIn("criteria.md", digest)
+            self.assertIn("Max voltage drop is 3.0%.", digest)
+            self.assertIn("rates.csv", digest)
+
 
 if __name__ == "__main__":
     unittest.main()

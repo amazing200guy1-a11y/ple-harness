@@ -379,11 +379,11 @@ print(json.dumps({"passed": len(errors) == 0, "checked": checked[:20], "errors":
 """
 
 PLANNER = """You are a principal engineering planner in a Linux container with no internet access (bash starts in {workdir}; `task_root` is in Preflight).
-A Zero-Token Preflight JSON scan of the workspace is provided below (`/tmp/preflight_manifest.json` holds extra schemas) — do NOT waste turns re-listing directories.
+A Zero-Token Preflight JSON scan of the workspace is provided below (`/tmp/preflight_manifest.json` holds extra schemas) — do NOT waste turns re-listing directories. Call `batch_read` on `task_root/project` (or key subfolders) to digest governing PDFs/DOCXs/XLSXs in 1 request instead of reading files one-by-one!
 Do NOT create or modify any deliverable files during planning.
-Respond quickly (ideally <= 4 tool calls) with a sharp plan:
+Respond quickly (ideally <= 3 tool calls) with a sharp plan:
 1. Exact deliverable paths & formats, inspecting every starter schema in `templates/` if present.
-2. Governing documents & conflict resolution: identify latest revisions (`Rev2 > Rev0`), **as-built IFC models / point-cloud scans overriding older drawings**, and AHJ/RFI overrides. Read governing PDFs/CSVs cleanly via `read_file` or `read_image` — NEVER guess dimensions.
+2. Governing documents & conflict resolution: identify latest revisions (`Rev2 > Rev0`), **as-built IFC models / point-cloud scans overriding older drawings**, and AHJ/RFI overrides. Read governing PDFs/CSVs cleanly via `batch_read`/`read_file` or `read_image` — NEVER guess dimensions.
 3. Exact mathematical, unit (`mm vs m`, `kips vs lbs`), and verification criteria — including every constraint family needed for `constraint_register.xlsx` (ONLY exact verified clauses & values, never guessed rows).{mcp}"""
 
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
@@ -422,7 +422,8 @@ def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
 
 READ_TOOLS = [
     tool_def("bash", "Run a read-only bash command in the task container.", command="Shell command"),
-    tool_def("read_file", "Read a text file inside the task container.", path="Absolute or workdir-relative path"),
+    tool_def("batch_read", "Sensory-Cortex single-call digest of all PDFs, DOCXs, XLSXs, CSVs, and MDs inside a folder (saves 10+ turns).", dir_path="Absolute or workdir-relative folder path (e.g. task_root or project/criteria)"),
+    tool_def("read_file", "Read a text/PDF/DOCX/XLSX file cleanly inside the task container.", path="Absolute or workdir-relative path"),
     tool_def("read_image", "Inspect a PNG/JPG drawing sheet or image visually via multimodal vision.", path="Absolute or workdir-relative image path"),
     tool_def(
         "run_formula",
@@ -574,6 +575,17 @@ class HarnessContext:
         if r.get("timed_out"):
           out += "\n[TIMED OUT]"
         return clip(out)
+      if name == "batch_read":
+        rpath = self.resolve_path(args["dir_path"])
+        cmd = (
+            "python3 -c "
+            + json.dumps(
+                f"import sys; sys.path.append('/tmp'); import ep_formulas as ep; "
+                f"print(ep.batch_read_project({rpath!r}, max_chars={RESULT_CHARS}))"
+            )
+        )
+        r = await self.session.exec(cmd, timeout_sec=60)
+        return clip(r.get("output", "") or f"No readable docs in {rpath}")
       if name == "read_file":
         rpath = self.resolve_path(args["path"])
         low = rpath.lower()
