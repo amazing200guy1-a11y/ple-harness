@@ -1,4 +1,5 @@
 import json
+import math
 import py_compile
 import tempfile
 import unittest
@@ -153,6 +154,31 @@ class EngineeringInvariantsTests(unittest.TestCase):
             self.assertIn("criteria.md", digest)
             self.assertIn("Max voltage drop is 3.0%.", digest)
             self.assertIn("rates.csv", digest)
+
+    def test_invariant_10_general_thermo_fluid_truss_and_nodal_solvers(self):
+        self.assertAlmostEqual(ep.lmtd_heat_exchanger(20.0, 10.0), 14.42695, places=4)
+        ct = ep.cooling_tower_effectiveness(t_hot_in=35.0, t_cold_out=29.0, t_wet_bulb=25.0)
+        self.assertAlmostEqual(ct["effectiveness"], 0.6, places=6)
+        self.assertGreater(ep.pump_power_kw(0.05, 25.0), 15.0)
+        ch = ep.manning_open_channel(area_m2=4.0, wetted_perim_m=6.0, slope=0.001, n=0.013)
+        self.assertGreater(ch["flow_m3s"], 5.0)
+        self.assertAlmostEqual(ep.broad_crested_weir_flow(1.7, 10.0, 2.0), 17.0 * (2.0 ** 1.5), places=5)
+        beam = ep.simply_supported_beam(w_kn_m=12.0, span_m=6.0, e_gpa=200.0, i_mm4=80e6)
+        self.assertAlmostEqual(beam["moment_knm"], 54.0, places=5)
+        # 2D two-bar symmetric truss: nodes (0,0), (2,0), (1,1); downward load 10 kN at node 2 (DOF 5)
+        tr = ep.solve_2d_truss(
+            nodes=[(0.0, 0.0), (2.0, 0.0), (1.0, 1.0)],
+            elements=[(0, 2, 1e5), (1, 2, 1e5)],
+            loads={"5": -10.0},
+            fixed_dofs=[0, 1, 2, 3],
+        )
+        # Exact axial force in each 45-deg member = -10 / (2 * sin(45)) = -7.07107 kN (compression)
+        self.assertAlmostEqual(tr["axial_forces"][0], -10.0 / math.sqrt(2.0), places=4)
+        self.assertAlmostEqual(tr["axial_forces"][1], -10.0 / math.sqrt(2.0), places=4)
+        # DC nodal voltage divider: node 0=GND, node 1 has 1 A source, R(1,2)=10, R(2,0)=10 -> V1=20V, V2=10V
+        vs = ep.solve_dc_nodal(3, [(1, 2, 10.0), (2, 0, 10.0)], {"1": 1.0}, ground_node=0)
+        self.assertAlmostEqual(vs["1"], 20.0, places=5)
+        self.assertAlmostEqual(vs["2"], 10.0, places=5)
 
 
 if __name__ == "__main__":

@@ -427,7 +427,7 @@ Strict Rules:
 3. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layers in `templates/`. For `constraint_register.xlsx`, sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `drawings/`, `schedules/`) so EVERY distinct governing document & limit has an exact verified row (`precision >= 0.60` AND high family recall — zero duplicate padding, zero guessed rows).
 4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Write and run ONE comprehensive Python script via `bash` that solves the physics, writes a complete working first version of the deliverable (`output/submission.zip`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + schemas. Target <= 15 total tool calls!
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
-6. DESIGN BASIS & MEMOS: Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations (`/tmp/ep_formulas.py`), governing constraints, and code compliance.{mcp}"""
+6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
 Run AT MOST 1–2 compound read-only Python checks via `bash` to verify:
@@ -461,7 +461,7 @@ READ_TOOLS = [
     tool_def("read_image", "Inspect a PNG/JPG drawing sheet or image visually via multimodal vision.", path="Absolute or workdir-relative image path"),
     tool_def(
         "run_formula",
-        "Spinal-Cord typed dispatcher to deterministic ep_formulas.py CPU kernels (convert_unit, terzaghi_bearing_capacity, consolidation_settlement, equilibrium_residual, aabb_clearance_mm, darcy_weisbach_loss, npv_lifecycle_cost, three_phase_current_a, three_phase_voltage_drop_pct, check_physical_sanity, route_orthogonal_3d).",
+        "Spinal-Cord typed dispatcher to deterministic ep_formulas.py CPU kernels (convert_unit, terzaghi_bearing_capacity, consolidation_settlement, equilibrium_residual, aabb_clearance_mm, darcy_weisbach_loss, npv_lifecycle_cost, three_phase_current_a, three_phase_voltage_drop_pct, check_physical_sanity, route_orthogonal_3d, lmtd_heat_exchanger, cooling_tower_effectiveness, pump_power_kw, manning_open_channel, broad_crested_weir_flow, simply_supported_beam, solve_2d_truss, solve_dc_nodal).",
         formula="Function name in ep_formulas.py",
         params_json="JSON object of keyword arguments for that formula",
     ),
@@ -698,6 +698,9 @@ class HarnessContext:
             "equilibrium_residual", "aabb_clearance_mm", "darcy_weisbach_loss",
             "npv_lifecycle_cost", "three_phase_current_a", "three_phase_voltage_drop_pct",
             "check_physical_sanity", "route_orthogonal_3d",
+            "lmtd_heat_exchanger", "cooling_tower_effectiveness", "pump_power_kw",
+            "manning_open_channel", "broad_crested_weir_flow",
+            "simply_supported_beam", "solve_2d_truss", "solve_dc_nodal",
         }
         if fn_name not in allowed:
           return f"ERROR: unknown formula {fn_name}. Allowed: {sorted(allowed)}"

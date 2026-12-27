@@ -160,6 +160,162 @@ def three_phase_voltage_drop_pct(
     return 100.0 * dv / v_ll
 
 
+# --- General First-Principles Kernels (Thermo, Fluids, Structures, Nodal Circuits) ---
+
+def _solve_linear_system(a_mat: list[list[float]], b_vec: list[float]) -> list[float]:
+    """Pure-Python Gaussian elimination with partial pivoting."""
+    n = len(b_vec)
+    aug = [list(map(float, a_mat[i])) + [float(b_vec[i])] for i in range(n)]
+    for col in range(n):
+        piv = max(range(col, n), key=lambda r: abs(aug[r][col]))
+        if abs(aug[piv][col]) < 1e-15:
+            raise ValueError("Singular matrix in engineering system solve.")
+        aug[col], aug[piv] = aug[piv], aug[col]
+        p = aug[col][col]
+        for j in range(col, n + 1):
+            aug[col][j] /= p
+        for r in range(n):
+            if r != col and aug[r][col] != 0.0:
+                f = aug[r][col]
+                for j in range(col, n + 1):
+                    aug[r][j] -= f * aug[col][j]
+    return [aug[i][n] for i in range(n)]
+
+
+def lmtd_heat_exchanger(dt1: float, dt2: float) -> float:
+    """Log mean temperature difference (K or degF delta) for heat exchangers."""
+    if dt1 <= 0.0 or dt2 <= 0.0:
+        raise ValueError(f"Temperature cross or non-positive delta T: dt1={dt1}, dt2={dt2}")
+    if abs(dt1 - dt2) < 1e-9:
+        return dt1
+    return (dt1 - dt2) / math.log(dt1 / dt2)
+
+
+def cooling_tower_effectiveness(t_hot_in: float, t_cold_out: float, t_wet_bulb: float) -> dict[str, float]:
+    """Cooling tower Range, Approach, and Thermal Effectiveness eps = R / (R + A)."""
+    rng = t_hot_in - t_cold_out
+    app = t_cold_out - t_wet_bulb
+    if rng < 0 or app <= 0:
+        raise ValueError(f"Unphysical cooling tower temps: in={t_hot_in}, out={t_cold_out}, wb={t_wet_bulb}")
+    return {"range": rng, "approach": app, "effectiveness": rng / (rng + app)}
+
+
+def pump_power_kw(flow_m3s: float, head_m: float, eta_pump: float = 0.75, eta_motor: float = 0.92, rho_kg_m3: float = 998.2) -> float:
+    """Electrical pump input power (kW) = rho * g * Q * H / (1000 * eta_p * eta_m)."""
+    if flow_m3s < 0 or head_m < 0 or not (0 < eta_pump <= 1.0) or not (0 < eta_motor <= 1.0):
+        raise ValueError("Invalid pump parameters.")
+    return (rho_kg_m3 * 9.80665 * flow_m3s * head_m) / (1000.0 * eta_pump * eta_motor)
+
+
+def manning_open_channel(area_m2: float, wetted_perim_m: float, slope: float, n: float = 0.013) -> dict[str, float]:
+    """SI Manning open-channel velocity (m/s) and discharge (m3/s)."""
+    if area_m2 <= 0 or wetted_perim_m <= 0 or slope <= 0 or n <= 0:
+        raise ValueError("Invalid Manning channel geometry/slope.")
+    rh = area_m2 / wetted_perim_m
+    vel = (1.0 / n) * (rh ** (2.0 / 3.0)) * math.sqrt(slope)
+    return {"hydraulic_radius_m": rh, "velocity_ms": vel, "flow_m3s": area_m2 * vel}
+
+
+def broad_crested_weir_flow(coeff_c: float, length: float, head: float) -> float:
+    """Spillway/weir discharge Q = C * L * H^(3/2) (unit-consistent C, L, H)."""
+    if coeff_c <= 0 or length <= 0 or head < 0:
+        raise ValueError("Invalid weir discharge parameters.")
+    return coeff_c * length * (head ** 1.5)
+
+
+def simply_supported_beam(w_kn_m: float, span_m: float, e_gpa: float, i_mm4: float) -> dict[str, float]:
+    """Uniformly loaded simply supported beam: V_max (kN), M_max (kN-m), deflection (mm)."""
+    if span_m <= 0 or e_gpa <= 0 or i_mm4 <= 0:
+        raise ValueError("Invalid beam stiffness or span.")
+    v_max = w_kn_m * span_m / 2.0
+    m_max = w_kn_m * (span_m ** 2) / 8.0
+    # E (kPa) = E_GPa * 1e6, I (m^4) = I_mm4 * 1e-12 -> EI in kN*m^2 = E_GPa * I_mm4 * 1e-6
+    ei_kn_m2 = e_gpa * i_mm4 * 1e-6
+    defl_mm = (5.0 * w_kn_m * (span_m ** 4) / (384.0 * ei_kn_m2)) * 1000.0
+    return {"shear_kn": v_max, "moment_knm": m_max, "deflection_mm": defl_mm}
+
+
+def solve_2d_truss(
+    nodes: Sequence[Sequence[float]],
+    elements: Sequence[Sequence[Any]],
+    loads: dict[str, float],
+    fixed_dofs: Sequence[int],
+) -> dict[str, Any]:
+    """Direct Stiffness Method 2D truss solver returning displacements and axial member forces.
+
+    nodes: [(x, y), ...]; elements: [(i, j, E_A), ...]; loads: {"dof_idx_str": force};
+    fixed_dofs: [dof_idx, ...] where DOFs for node k are (2*k, 2*k+1).
+    """
+    ndof = 2 * len(nodes)
+    k_glob = [[0.0] * ndof for _ in range(ndof)]
+    f_vec = [0.0] * ndof
+    for k_str, val in loads.items():
+        f_vec[int(k_str)] = float(val)
+
+    elem_data: list[tuple[int, int, float, float, float, float]] = []
+    for i, j, ea in elements:
+        x1, y1 = float(nodes[i][0]), float(nodes[i][1])
+        x2, y2 = float(nodes[j][0]), float(nodes[j][1])
+        dx, dy = x2 - x1, y2 - y1
+        length = math.hypot(dx, dy)
+        if length <= 0 or float(ea) <= 0:
+            raise ValueError(f"Degenerate truss element {(i, j)}")
+        c, s = dx / length, dy / length
+        ke = float(ea) / length
+        dofs = (2 * i, 2 * i + 1, 2 * j, 2 * j + 1)
+        vec = (-c, -s, c, s)
+        for a in range(4):
+            for b in range(4):
+                k_glob[dofs[a]][dofs[b]] += ke * vec[a] * vec[b]
+        elem_data.append((i, j, length, c, s, float(ea)))
+
+    fixed_set = set(int(d) for d in fixed_dofs)
+    free = [d for d in range(ndof) if d not in fixed_set]
+    u = [0.0] * ndof
+    if free:
+        k_ff = [[k_glob[r][c] for c in free] for r in free]
+        f_f = [f_vec[r] for r in free]
+        u_f = _solve_linear_system(k_ff, f_f)
+        for idx, d in enumerate(free):
+            u[d] = u_f[idx]
+
+    axial_forces: list[float] = []
+    for i, j, length, c, s, ea in elem_data:
+        du = (u[2 * j] - u[2 * i]) * c + (u[2 * j + 1] - u[2 * i + 1]) * s
+        axial_forces.append((ea / length) * du)
+    return {"displacements": u, "axial_forces": axial_forces}
+
+
+def solve_dc_nodal(
+    n_nodes: int,
+    resistors: Sequence[Sequence[float]],
+    current_injections: dict[str, float],
+    ground_node: int = 0,
+) -> dict[str, float]:
+    """DC circuit nodal voltage solver (G*V = I) from resistors [(n1, n2, R_ohm), ...]."""
+    g_mat = [[0.0] * n_nodes for _ in range(n_nodes)]
+    i_vec = [0.0] * n_nodes
+    for k_str, val in current_injections.items():
+        i_vec[int(k_str)] = float(val)
+    for n1, n2, r_ohm in resistors:
+        a, b, r = int(n1), int(n2), float(r_ohm)
+        if r <= 0:
+            raise ValueError(f"Non-positive resistance {r}")
+        g = 1.0 / r
+        g_mat[a][a] += g
+        g_mat[b][b] += g
+        g_mat[a][b] -= g
+        g_mat[b][a] -= g
+    unknowns = [n for n in range(n_nodes) if n != ground_node]
+    g_red = [[g_mat[r][c] for c in unknowns] for r in unknowns]
+    i_red = [i_vec[r] for r in unknowns]
+    v_red = _solve_linear_system(g_red, i_red)
+    voltages = {str(ground_node): 0.0}
+    for idx, node in enumerate(unknowns):
+        voltages[str(node)] = v_red[idx]
+    return voltages
+
+
 # --- Spinal Cord: Physical Sanity Reflex & Deterministic 3D Routing ---
 
 def check_physical_sanity(
