@@ -76,7 +76,7 @@ MIN_STEP_SEC = 120
 MAX_FIX_ROUNDS = 3
 MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 40
-MAX_VERIFY_TURNS = 4
+MAX_VERIFY_TURNS = 5
 
 client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 
@@ -351,7 +351,8 @@ if ifc_files:
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
-# 3. Validate ZIP archives
+# 3. Validate ZIP archives & inner deliverable completeness (Zero-Token Toy-Stub Blocker!)
+import io
 for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") and os.path.exists(fp))):
     try:
         with zipfile.ZipFile(fp) as zf:
@@ -360,10 +361,26 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                 errors.append(f"Empty ZIP archive: {fp}")
             else:
                 checked.append(f"ZIP OK ({len(names)} entries): {fp}")
+                for zn in names:
+                    zlow = zn.lower()
+                    zinfo = zf.getinfo(zn)
+                    if zlow.endswith(".md") and zinfo.file_size < 120:
+                        errors.append(f"Toy/stub markdown in ZIP ({zinfo.file_size} B): {zn} — populate complete engineering content")
+                    elif zlow.endswith(".csv"):
+                        rows = [r for r in zf.read(zn).decode("utf-8", errors="replace").splitlines() if r.strip()]
+                        data_rows = max(0, len(rows) - 1)
+                        if any(k in zlow for k in ("disposition", "sheet_index", "wire_schedule", "takeoff", "panel", "schedule")) and data_rows < 4:
+                            errors.append(f"Toy/stub CSV in ZIP ({data_rows} data rows): {zn} — extract ALL real project rows, not 1-2 examples")
+                    elif "constraint_register" in zlow and zlow.endswith((".xlsx", ".xlsm")):
+                        import openpyxl
+                        wb = openpyxl.load_workbook(io.BytesIO(zf.read(zn)), read_only=True, data_only=True)
+                        n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
+                        if n_rows < 9:
+                            errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=8 verified rows")
     except Exception as exc:
         errors.append(f"Corrupt ZIP {fp}: {exc}")
 
-# 4. Validate Excel workbooks (catch #REF!, #DIV/0!, #VALUE!, #NAME?, #N/A, #NUM!)
+# 4. Validate standalone Excel workbooks (errors + constraint_register completeness)
 xlsx_files = sorted(set(fp for fp in output_files if fp.lower().endswith((".xlsx", ".xlsm")) and os.path.exists(fp)))
 if xlsx_files:
     try:
@@ -372,6 +389,10 @@ if xlsx_files:
         for fp in xlsx_files:
             wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
             bad_hits = []
+            if "constraint_register" in os.path.basename(fp).lower() and ("/output/" in fp or "/submission/" in fp):
+                n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
+                if n_rows < 9:
+                    errors.append(f"Incomplete constraint_register ({max(0, n_rows-1)} rows) in {fp} — sweep ALL subfolders for >=8 verified rows")
             for sn in wb.sheetnames:
                 ws = wb[sn]
                 for r_idx, row in enumerate(ws.iter_rows(values_only=True), 1):
@@ -509,6 +530,7 @@ class MCPServer(taskbridge.MCPClient):
 class HarnessContext:
   def __init__(self, session: taskbridge.Session):
     self.session = session
+    self.task_root = session.workdir
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.direct_mcp_tools: list[dict[str, Any]] = []
     self.mcp_prompt = ""
@@ -572,7 +594,15 @@ class HarnessContext:
       self.mcp_prompt = f"\nTask MCP tools ({len(self.mcp)} total): {names[:2000]}. Call mcp_find then mcp_call."
 
   def resolve_path(self, path: str) -> str:
-    return path if posixpath.isabs(path) else posixpath.normpath(posixpath.join(self.session.workdir, path))
+    if posixpath.isabs(path):
+      return path
+    base = self.task_root or self.session.workdir
+    return posixpath.normpath(posixpath.join(base, path))
+
+  def bash_cmd(self, command: str) -> str:
+    if self.task_root and self.task_root != self.session.workdir:
+      return f"cd {self.task_root!r} 2>/dev/null; {command}"
+    return command
 
   async def run_tool(self, fn: dict[str, Any]) -> str:
     name = fn["name"]
@@ -583,7 +613,7 @@ class HarnessContext:
 
     try:
       if name == "bash":
-        r = await self.session.exec(args["command"], timeout_sec=180)
+        r = await self.session.exec(self.bash_cmd(args["command"]), timeout_sec=180)
         out = f"exit={r['exit_code']}\n{r.get('output', '')}"
         if r.get("timed_out"):
           out += "\n[TIMED OUT]"
@@ -597,10 +627,14 @@ class HarnessContext:
                 f"print(ep.batch_read_project({rpath!r}, max_chars={RESULT_CHARS}))"
             )
         )
-        r = await self.session.exec(cmd, timeout_sec=60)
+        r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
         return clip(r.get("output", "") or f"No readable docs in {rpath}")
       if name == "read_file":
         rpath = self.resolve_path(args["path"])
+        if rpath.startswith(self.task_root or self.session.workdir) and self.task_root != self.session.workdir:
+          fallback = posixpath.normpath(posixpath.join(self.session.workdir, args["path"]))
+        else:
+          fallback = None
         low = rpath.lower()
         if low.endswith(".pdf"):
           cmd = (
@@ -610,7 +644,7 @@ class HarnessContext:
                   "print('\\n'.join(f'=== Page {i+1} ===\\n'+p.get_text() for i,p in enumerate(doc[:12])))"
               )
           )
-          r = await self.session.exec(cmd, timeout_sec=60)
+          r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty PDF")
         if low.endswith(".docx"):
           cmd = (
@@ -621,7 +655,7 @@ class HarnessContext:
                   "print('\\n'.join(' | '.join(c.text.strip() for c in row.cells) for t in d.tables for row in t.rows))"
               )
           )
-          r = await self.session.exec(cmd, timeout_sec=60)
+          r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty DOCX")
         if low.endswith((".xlsx", ".xlsm")):
           cmd = (
@@ -631,13 +665,19 @@ class HarnessContext:
                   "print('\\n'.join(f'[{sn}] '+str(list(row)) for sn in wb.sheetnames[:8] for row in list(wb[sn].iter_rows(values_only=True))[:40] if any(row)))"
               )
           )
-          r = await self.session.exec(cmd, timeout_sec=60)
+          r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty XLSX")
         if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
           return f"ERROR: {rpath} is an image — call read_image instead of read_file."
         if low.endswith((".zip", ".tar", ".gz")):
           return f"ERROR: {rpath} is a binary archive — inspect via bash Python (zipfile/tarfile)."
-        data = await self.session.read_file(rpath)
+        try:
+          data = await self.session.read_file(rpath)
+        except Exception:
+          if fallback:
+            data = await self.session.read_file(fallback)
+          else:
+            raise
         return clip(data.decode("utf-8", errors="replace"))
       if name == "read_image":
         rpath = self.resolve_path(args["path"])
@@ -686,12 +726,17 @@ class HarnessContext:
       return f"ERROR: {exc}"
 
 
-async def ask_model(session: taskbridge.Session, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+async def ask_model(
+    session: taskbridge.Session,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    max_output_tokens: int = MAX_OUTPUT_TOKENS,
+) -> dict[str, Any]:
   kwargs: dict[str, Any] = {
       "model": MODEL,
       "messages": marked(messages),
       "tools": tools,
-      "max_tokens": MAX_OUTPUT_TOKENS,
+      "max_tokens": min(MAX_OUTPUT_TOKENS, max_output_tokens),
       "temperature": 0.1,
   }
   if EFFORT:
@@ -759,6 +804,7 @@ async def run_agent(
     stop_at_remaining: float,
     max_turns: int,
     final: bool = False,
+    max_turn_tokens: int = 8192,
 ) -> str:
   nudges = 0
   turns = 0
@@ -766,14 +812,14 @@ async def run_agent(
     left = ctx.session.time_left()
     if (left is not None and left <= stop_at_remaining) or turns >= max_turns:
       messages.append(WRAP_UP)
-      turn = await ask_model(ctx.session, messages, [])
+      turn = await ask_model(ctx.session, messages, [], max_output_tokens=min(MAX_OUTPUT_TOKENS, 12000 if final else max_turn_tokens))
       text = turn.get("content", "")
       if final and text:
         ctx.session.final_message = text
       return text
 
     turns += 1
-    turn = await ask_model(ctx.session, messages, tools)
+    turn = await ask_model(ctx.session, messages, tools, max_output_tokens=max_turn_tokens)
     calls = turn.get("tool_calls") or []
     if not calls:
       text = (turn.get("content") or "").strip()
@@ -821,6 +867,9 @@ async def solve(session: taskbridge.Session) -> str:
   await ctx.connect_mcp()
   await ctx.inject_formulas()
   preflight = await ctx.run_probe("PREFLIGHT", PREFLIGHT_PY)
+  m_root = re.search(r'"task_root":\s*"([^"]+)"', preflight)
+  if m_root:
+    ctx.task_root = m_root.group(1)
   expected_deliverables = extract_expected_deliverables(session.instruction)
   postflight_script = POSTFLIGHT_PY.replace("__EXPECTED_DELIVERABLES__", repr(expected_deliverables))
 
@@ -832,22 +881,22 @@ async def solve(session: taskbridge.Session) -> str:
   work_tools = ALL_TOOLS + ctx.direct_mcp_tools
 
   plan_msgs = [
-      {"role": "system", "content": PLANNER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
+      {"role": "system", "content": PLANNER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
       {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```"},
   ]
-  plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS)
+  plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS, max_turn_tokens=3072)
   await session.log(f"PLAN:\n{plan[:1000]}")
 
   work_msgs = [
-      {"role": "system", "content": WORKER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
+      {"role": "system", "content": WORKER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
       {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```\n\n## Ground-Truth Engineering Plan\n{plan}"},
   ]
-  summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True)
+  summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True, max_turn_tokens=8192)
 
   for _ in range(MAX_FIX_ROUNDS):
     if not has_time(until(CHECK_SHARE / 2)):
       break
-    # Zero-Token Post-Flight Gate: catch missing deliverables & schema/script/ZIP errors at $0 before LLM Verifier
+    # Zero-Token Post-Flight Gate: catch missing deliverables, toy stubs & schema/script/ZIP errors at $0
     post_raw = await ctx.run_probe("POSTFLIGHT", postflight_script)
     post_ok = False
     try:
@@ -866,14 +915,14 @@ async def solve(session: taskbridge.Session) -> str:
         verdict = f"Zero-Token Memo Citation Gate FAILED: {cite_msg}"
     if not verdict:
       verify_msgs = [
-          {"role": "system", "content": VERIFIER.format(workdir=session.workdir, mcp=ctx.mcp_prompt)},
+          {"role": "system", "content": VERIFIER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
           {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Preflight\n```json\n{preflight}\n```\n\n## Post-Flight Checks\n```json\n{post_raw}\n```\n\n## Plan\n{plan}\n\n## Engineer Summary\n{summary}"},
       ]
-      verdict = await run_agent(ctx, verify_msgs, read_tools, until(CHECK_SHARE / 2), MAX_VERIFY_TURNS)
+      verdict = await run_agent(ctx, verify_msgs, read_tools, until(CHECK_SHARE / 2), MAX_VERIFY_TURNS, max_turn_tokens=2500)
 
     await session.log(f"VERIFIER:\n{verdict[:1000]}")
     cleaned_verdict = verdict.strip("*_. \r\n\t").upper()
-    if (cleaned_verdict == "PASS" or (cleaned_verdict == "" and post_ok and summary.strip())) or not has_time(WRAP_UP_SEC):
+    if cleaned_verdict == "PASS" or not has_time(WRAP_UP_SEC):
       break
     fix_msg = verdict or "Required deliverable or written engineering summary was empty. Create the complete deliverable file now and write your cited summary."
     work_msgs.append({

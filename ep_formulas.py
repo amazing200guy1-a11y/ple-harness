@@ -315,7 +315,7 @@ def batch_read_project(root_dir: str, max_chars: int = 12000, per_file_chars: in
         for fn in sorted(fns):
             fp = os.path.join(dp, fn)
             low = fn.lower()
-            if low in ("task.md", "readme.md") or not low.endswith((".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md")):
+            if low in ("task.md", "readme.md") or not low.endswith((".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".xml")):
                 continue
             rel = os.path.relpath(fp, root_dir)
             body = ""
