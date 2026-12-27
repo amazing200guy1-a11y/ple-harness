@@ -352,8 +352,26 @@ if ifc_files:
                 msgs = [str(s.get("message", s) if isinstance(s, dict) else s)[:220] for s in stmts[:6]]
                 errors.append(f"IFC schema violations ({len(stmts)}) in {fp}: " + " | ".join(msgs))
             else:
-                prods = len(m.by_type("IfcProduct"))
-                checked.append(f"ifcopenshell.validate PASS ({prods} IfcProducts): {fp}")
+                prods = m.by_type("IfcProduct")
+                checked.append(f"ifcopenshell.validate PASS ({len(prods)} IfcProducts): {fp}")
+                try:
+                    import ifcopenshell.geom
+                    gset = ifcopenshell.geom.settings()
+                    geom_bad, geom_ok = [], 0
+                    for pr in prods:
+                        if getattr(pr, "Representation", None):
+                            try:
+                                ifcopenshell.geom.create_shape(gset, pr)
+                                geom_ok += 1
+                            except Exception as gex:
+                                if len(geom_bad) < 5:
+                                    geom_bad.append(f"{getattr(pr,'Name',pr.is_a())}:{str(gex)[:90]}")
+                    if geom_bad:
+                        errors.append(f"IFC geometry/tessellation FAILED ({len(geom_bad)}+ products in {fp}): " + " | ".join(geom_bad))
+                    elif geom_ok:
+                        checked.append(f"ifcopenshell.geom tessellation PASS ({geom_ok} shapes): {fp}")
+                except Exception:
+                    pass
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
