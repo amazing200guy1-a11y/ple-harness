@@ -53,12 +53,12 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is up for this step. Stop and reply with your final answer.",
 }
-RESULT_CHARS = 6_500
-COMPACT_KEEP_CHARS = 450
+RESULT_CHARS = 10_000
+COMPACT_KEEP_CHARS = 650
 MAX_NUDGES = 3
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 _IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "12000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "20000"))
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 CACHE_MARK = "claude" in MODEL.lower()
@@ -375,10 +375,13 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                     elif zlow.endswith(".csv"):
                         rows = [r for r in zf.read(zn).decode("utf-8", errors="replace").splitlines() if r.strip()]
                         data_rows = max(0, len(rows) - 1)
-                        if "constraint_register" in zlow and data_rows < 14:
-                            errors.append(f"Incomplete constraint_register CSV in ZIP ({data_rows} rows) — sweep ALL governing documents/subfolders for >=14 distinct verified rows")
+                        if "constraint_register" in zlow and data_rows < 22:
+                            errors.append(f"Incomplete constraint_register CSV in ZIP ({data_rows} rows) — sweep ALL governing documents/subfolders for >=22 distinct verified rows")
                         elif any(k in zlow for k in ("disposition", "sheet_index", "wire_schedule", "takeoff", "panel", "schedule")) and data_rows < 4:
                             errors.append(f"Toy/stub CSV in ZIP ({data_rows} data rows): {zn} — extract ALL real project rows, not 1-2 examples")
+                        else:
+                            hdr = rows[0][:120] if rows else ""
+                            checked.append(f"CSV in ZIP ({data_rows} rows, hdr={hdr}): {zn}")
                     elif zlow.endswith(".dxf"):
                         try:
                             import ezdxf, tempfile
@@ -386,12 +389,13 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                 tf.write(zf.read(zn)); tmp_dxf = tf.name
                             ddoc = ezdxf.readfile(tmp_dxf)
                             os.unlink(tmp_dxf)
-                            n_ent = len(ddoc.modelspace())
-                            n_txt = len(ddoc.modelspace().query("TEXT MTEXT"))
-                            if n_ent < 3:
-                                errors.append(f"Empty/stub DXF in ZIP ({n_ent} entities): {zn}")
+                            msp = ddoc.modelspace()
+                            n_ent = len(msp)
+                            txts = [f"{e.dxf.layer}:{(getattr(e.dxf,'text','') or getattr(e,'text','') or '').strip()[:70]}" for e in list(msp.query("TEXT MTEXT"))[:12]]
+                            if n_ent < 3 or not txts:
+                                errors.append(f"Empty/stub DXF in ZIP ({n_ent} entities, {len(txts)} texts): {zn}")
                             else:
-                                checked.append(f"DXF in ZIP ({n_ent} entities, {n_txt} texts, {len(ddoc.layers)} layers): {zn}")
+                                checked.append(f"DXF in ZIP ({n_ent} ents, sample={txts[:8]}): {zn}")
                         except Exception as dxc:
                             errors.append(f"Corrupt DXF in ZIP {zn}: {dxc}")
                     elif zlow.endswith((".xlsx", ".xlsm")):
@@ -399,8 +403,8 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                         wb = openpyxl.load_workbook(io.BytesIO(zf.read(zn)), read_only=True, data_only=True)
                         if "constraint_register" in zlow:
                             n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
-                            if n_rows < 15:
-                                errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=14 distinct verified rows")
+                            if n_rows < 23:
+                                errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=22 distinct verified rows")
                         BAD_CELLS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!")
                         bad_zip_cells = []
                         for sn in wb.sheetnames:
@@ -412,6 +416,8 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                 if len(bad_zip_cells) >= 6: break
                         if bad_zip_cells:
                             errors.append(f"Excel formula errors in ZIP {zn}: " + ", ".join(bad_zip_cells))
+                        else:
+                            checked.append(f"XLSX in ZIP (sheets={wb.sheetnames[:8]}): {zn}")
     except Exception as exc:
         errors.append(f"Corrupt ZIP {fp}: {exc}")
 
@@ -426,8 +432,8 @@ if xlsx_files:
             bad_hits = []
             if "constraint_register" in os.path.basename(fp).lower() and ("/output/" in fp or "/submission/" in fp):
                 n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
-                if n_rows < 15:
-                    errors.append(f"Incomplete constraint_register ({max(0, n_rows-1)} rows) in {fp} — sweep ALL subfolders for >=14 distinct verified rows")
+                if n_rows < 23:
+                    errors.append(f"Incomplete constraint_register ({max(0, n_rows-1)} rows) in {fp} — sweep ALL subfolders for >=22 distinct verified rows")
             for sn in wb.sheetnames:
                 ws = wb[sn]
                 for r_idx, row in enumerate(ws.iter_rows(values_only=True), 1):
@@ -459,19 +465,19 @@ WORKER = """You are an expert licensed engineer executing a task in a Linux cont
 Strict Rules:
 1. ZERO WASTED FILE TURNS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read any untouched subfolder in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs at once), and inspect PNG/JPG drawings via `read_image`.
 2. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings!
-3. EXACT TEMPLATES, CAD LAYERS & CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layer/text/block conventions from `templates/` or existing `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own DXF schedule layer names or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder so EVERY distinct governing document & limit has a verified row (`>= 14` unique rows minimum, zero duplicates, zero guessed values).
+3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Write and run ONE comprehensive Python script via `bash` that solves the physics, writes a complete working first version of the deliverable (`output/submission.zip`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + schemas. Target <= 15 total tool calls!
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
 Run AT MOST 1–2 compound read-only Python checks via `bash` to verify:
-1. Exact deliverable paths exist, match `templates/` schemas/formats, and pass Zero-Token Post-Flight checks.
+1. Exact deliverable paths exist and match EVERY schema, layer, key format (e.g. DXF `PLANT`/`CELL` text keys & numeric values, CSV column names, Excel sheet names) required in `Task` and `templates/`.
 2. As-built IFC/scan geometry, governing revision parameters, Z-datum, units, and ALL rows/consumers match the governing project files (not superseded drawings).
-3. If `constraint_register.xlsx` is required, verify rows quote valid document clauses & numeric values present in the corpus with high coverage & precision >= 0.60.
+3. If `constraint_register` is required, verify rows quote valid document clauses & numeric values covering ALL project subfolders with high coverage & precision >= 0.60.
 4. Key mathematical quantities, equilibrium/cost bounds, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
 If EVERY check passes cleanly, reply with the single word PASS and nothing else.
-Otherwise reply with a numbered list of concrete defects (paths, mismatched values, missing constraint families, clashes, or formula errors).{mcp}"""
+Otherwise reply with a numbered list of concrete defects (missing keys like DXF `PLANT ...`, paths, mismatched values, missing constraint families, clashes, or formula errors).{mcp}"""
 
 
 def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
