@@ -216,11 +216,17 @@ for entry in out["files"]:
             import ezdxf
             doc = ezdxf.readfile(fp)
             msp = doc.modelspace()
+            layers = [l.dxf.name for l in doc.layers][:30]
             inserts = {}
             for e in msp.query("INSERT"):
                 bn = getattr(e.dxf, "name", "?")
                 inserts[bn] = inserts.get(bn, 0) + 1
-            out["docs"].append({"path": fp, "dxf_layers": len(doc.layers), "top_blocks": dict(sorted(inserts.items(), key=lambda kv: -kv[1])[:15])})
+            texts = []
+            for e in msp.query("TEXT MTEXT"):
+                t = (getattr(e.dxf, "text", "") or getattr(e, "text", "") or "").strip()
+                if t and len(texts) < 15:
+                    texts.append(f"{e.dxf.layer}: {t[:80]}")
+            out["docs"].append({"path": fp, "layers": layers, "top_blocks": dict(sorted(inserts.items(), key=lambda kv: -kv[1])[:12]), "sample_text": texts})
         except Exception as exc:
             out["docs"].append({"path": fp, "error": str(exc)})
 
@@ -369,14 +375,43 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                     elif zlow.endswith(".csv"):
                         rows = [r for r in zf.read(zn).decode("utf-8", errors="replace").splitlines() if r.strip()]
                         data_rows = max(0, len(rows) - 1)
-                        if any(k in zlow for k in ("disposition", "sheet_index", "wire_schedule", "takeoff", "panel", "schedule")) and data_rows < 4:
+                        if "constraint_register" in zlow and data_rows < 14:
+                            errors.append(f"Incomplete constraint_register CSV in ZIP ({data_rows} rows) — sweep ALL governing documents/subfolders for >=14 distinct verified rows")
+                        elif any(k in zlow for k in ("disposition", "sheet_index", "wire_schedule", "takeoff", "panel", "schedule")) and data_rows < 4:
                             errors.append(f"Toy/stub CSV in ZIP ({data_rows} data rows): {zn} — extract ALL real project rows, not 1-2 examples")
-                    elif "constraint_register" in zlow and zlow.endswith((".xlsx", ".xlsm")):
+                    elif zlow.endswith(".dxf"):
+                        try:
+                            import ezdxf, tempfile
+                            with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as tf:
+                                tf.write(zf.read(zn)); tmp_dxf = tf.name
+                            ddoc = ezdxf.readfile(tmp_dxf)
+                            os.unlink(tmp_dxf)
+                            n_ent = len(ddoc.modelspace())
+                            n_txt = len(ddoc.modelspace().query("TEXT MTEXT"))
+                            if n_ent < 3:
+                                errors.append(f"Empty/stub DXF in ZIP ({n_ent} entities): {zn}")
+                            else:
+                                checked.append(f"DXF in ZIP ({n_ent} entities, {n_txt} texts, {len(ddoc.layers)} layers): {zn}")
+                        except Exception as dxc:
+                            errors.append(f"Corrupt DXF in ZIP {zn}: {dxc}")
+                    elif zlow.endswith((".xlsx", ".xlsm")):
                         import openpyxl
                         wb = openpyxl.load_workbook(io.BytesIO(zf.read(zn)), read_only=True, data_only=True)
-                        n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
-                        if n_rows < 15:
-                            errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=14 distinct verified rows")
+                        if "constraint_register" in zlow:
+                            n_rows = sum(1 for row in wb.active.iter_rows(values_only=True) if any(row))
+                            if n_rows < 15:
+                                errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=14 distinct verified rows")
+                        BAD_CELLS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!")
+                        bad_zip_cells = []
+                        for sn in wb.sheetnames:
+                            for r_idx, row in enumerate(wb[sn].iter_rows(values_only=True), 1):
+                                for c_idx, val in enumerate(row, 1):
+                                    if isinstance(val, str) and any(val.startswith(b) for b in BAD_CELLS):
+                                        bad_zip_cells.append(f"{sn}!R{r_idx}C{c_idx}={val}")
+                                        if len(bad_zip_cells) >= 6: break
+                                if len(bad_zip_cells) >= 6: break
+                        if bad_zip_cells:
+                            errors.append(f"Excel formula errors in ZIP {zn}: " + ", ".join(bad_zip_cells))
     except Exception as exc:
         errors.append(f"Corrupt ZIP {fp}: {exc}")
 
@@ -424,7 +459,7 @@ WORKER = """You are an expert licensed engineer executing a task in a Linux cont
 Strict Rules:
 1. ZERO WASTED FILE TURNS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read any untouched subfolder in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs at once), and inspect PNG/JPG drawings via `read_image`.
 2. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings!
-3. EXACT TEMPLATES & FULL-COVERAGE CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layers in `templates/`. NEVER write tiny placeholder CSVs on Pass 1 — parse ALL real XML/CSV/DXF/schedule rows immediately. For `constraint_register.xlsx`, sweep EVERY subfolder so EVERY distinct governing document & limit has a verified row (`>= 14` unique rows minimum, zero duplicates, zero guessed values).
+3. EXACT TEMPLATES, CAD LAYERS & CONSTRAINT REGISTERS: Match exact worksheets, column headers, and CAD layer/text/block conventions from `templates/` or existing `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own DXF schedule layer names or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder so EVERY distinct governing document & limit has a verified row (`>= 14` unique rows minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Write and run ONE comprehensive Python script via `bash` that solves the physics, writes a complete working first version of the deliverable (`output/submission.zip`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + schemas. Target <= 15 total tool calls!
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
@@ -667,6 +702,18 @@ class HarnessContext:
           )
           r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty XLSX")
+        if low.endswith(".dxf"):
+          cmd = (
+              "python3 -c "
+              + json.dumps(
+                  "import ezdxf; d=ezdxf.readfile(" + repr(rpath) + "); m=d.modelspace(); "
+                  "print('LAYERS:', [l.dxf.name for l in d.layers]); "
+                  "print('BLOCKS:', list({e.dxf.name for e in m.query('INSERT')})); "
+                  "print('TEXTS:', [(e.dxf.layer, (getattr(e.dxf,'text','') or getattr(e,'text','') or '')[:100]) for e in list(m.query('TEXT MTEXT'))[:80]])"
+              )
+          )
+          r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
+          return clip(r.get("output", "") or "Empty DXF")
         if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
           return f"ERROR: {rpath} is an image — call read_image instead of read_file."
         if low.endswith((".zip", ".tar", ".gz")):
