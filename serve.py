@@ -777,15 +777,29 @@ class HarnessContext:
             data = await self.session.read_file(fallback)
           else:
             raise
+        if b"\x00" in data[:4096]:
+          return f"ERROR: {rpath} is a binary file ({len(data)} bytes) — inspect via bash Python script."
         return clip(data.decode("utf-8", errors="replace"))
       if name == "read_image":
         rpath = self.resolve_path(args["path"])
+        low = rpath.lower()
+        if low.endswith(".pdf"):
+          return f"ERROR: {rpath} is a PDF — call read_file (or render pages to .png via pymupdf in bash before read_image)."
+        if not low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+          return f"ERROR: {rpath} is not a supported image (.png/.jpg/.jpeg/.webp)."
         data = await self.session.read_file(rpath)
         mime, _ = mimetypes.guess_type(rpath)
         mime = mime if mime and mime.startswith("image/") else "image/png"
         b64 = base64.b64encode(data).decode("ascii")
         self.pending_images.append((args["path"], mime, b64))
-        return f"OK: loaded image {args['path']} ({len(data)} bytes, {mime}). Inspect the attached image below."
+        ocr_cmd = "python3 -c " + json.dumps(
+            "import subprocess, shutil; p=" + repr(rpath) + "\n"
+            "if shutil.which('tesseract'): print(subprocess.check_output(['tesseract', p, 'stdout'], stderr=subprocess.DEVNULL, text=True)[:3500])\n"
+        )
+        ocr_r = await self.session.exec(self.bash_cmd(ocr_cmd), timeout_sec=30)
+        ocr_txt = (ocr_r.get("output") or "").strip()
+        extra = f"\n[OCR text]:\n{ocr_txt}" if ocr_txt else ""
+        return clip(f"OK: loaded image {args['path']} ({len(data)} bytes, {mime}). Inspect the attached image below.{extra}")
       if name == "write_file":
         await self.session.write_file(self.resolve_path(args["path"]), args["content"])
         return f"OK: wrote {len(args['content'])} bytes to {args['path']}"
@@ -937,6 +951,15 @@ async def ask_model(
       is_timeout = isinstance(exc, (openai.APITimeoutError, asyncio.TimeoutError))
       if isinstance(exc, openai.APIStatusError) and not is_timeout and getattr(exc, "status_code", None) not in (413, 429, 500, 502, 503, 504):
         raise
+      stripped_images = False
+      if any(isinstance(m.get("content"), list) for m in messages if isinstance(m, dict)):
+        for i, m in enumerate(messages):
+          if isinstance(m, dict) and isinstance(m.get("content"), list):
+            txt_parts = [p.get("text", "") for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"]
+            messages[i] = {**m, "content": "\n".join(txt_parts) + "\n[Image omitted after API 5xx/screening error: rely on OCR text and Python extraction]"}
+            stripped_images = True
+        if stripped_images:
+          kwargs["messages"] = marked(messages)
       if is_timeout:
         timeout_retries += 1
         if kwargs.get("reasoning_effort") not in (None, "low"):
@@ -955,7 +978,7 @@ async def ask_model(
         kwargs["messages"] = marked(messages)
       if wait is None:
         raise
-      delay = 65 if getattr(exc, "status_code", None) == 413 else (3 if is_timeout else wait)
+      delay = 2 if stripped_images else (65 if getattr(exc, "status_code", None) == 413 else (3 if is_timeout else wait))
       print(
           f"[serve] retry {attempt + 1} after {delay}s ({type(exc).__name__}): {str(exc)[:160]}",
           file=sys.stderr,
@@ -996,7 +1019,7 @@ async def run_agent(
     turns += 1
     try:
       turn = await ask_model(ctx.session, messages, tools, max_output_tokens=max_turn_tokens)
-    except (openai.APITimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
+    except (openai.APITimeoutError, asyncio.TimeoutError, openai.APIStatusError, RuntimeError) as exc:
       if timeout_recoveries >= 2:
         if final and ctx.session.final_message:
           return ctx.session.final_message
