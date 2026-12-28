@@ -1,0 +1,128 @@
+name: Run Heavy PLE Tasks
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Which tasks to run (start with probe-one first)"
+        required: true
+        default: "probe-one"
+        type: choice
+        options:
+          - probe-one
+          - batch-civil
+          - batch-electrical
+          - batch-fire-and-geo
+
+jobs:
+  eval-heavy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Free GitHub Runner Disk Space (~50+ GB)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - name: Check Free Disk & Memory
+        run: |
+          df -h /
+          free -h
+
+      - name: Checkout Harness
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Clone google-research/ple
+        run: |
+          git clone --depth 1 https://github.com/google-research/ple /tmp/ple
+          cd /tmp/ple && uv sync
+
+      - name: Prepare Local Harness Copy & Judge Relay
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: |
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "ERROR: Add GEMINI_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions!"
+            exit 1
+          fi
+          rm -rf /tmp/h && cp -r "$GITHUB_WORKSPACE" /tmp/h
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/tmp/h/submission.yaml")
+          ls = [l for l in p.read_text().splitlines() if not l.startswith("model_base_url:")]
+          ls = ["model_api: gemini/gemini-3.1-flash-lite-preview" if l.startswith("model_api:") else l for l in ls]
+          p.write_text("\n".join(ls) + "\n")
+          env_lines = [
+              f"GEMINI_API_KEY={ __import__('os').environ['GEMINI_API_KEY'] }",
+              "JUDGE_MODEL=gemini-3.1-flash-lite-preview",
+          ]
+          if __import__("os").environ.get("MODEL_API_KEY"):
+              env_lines.append(f"MODEL_API_KEY={__import__('os').environ['MODEL_API_KEY']}")
+          Path("/tmp/ple/local.env").write_text("\n".join(env_lines) + "\n")
+          PY
+          cat <<'PY' > /tmp/judge_relay.py
+          import http.server, socketserver, urllib.request, urllib.error
+          TARGET = "https://generativelanguage.googleapis.com/v1beta/openai"
+          class Relay(http.server.BaseHTTPRequestHandler):
+              def _proxy(self):
+                  sub = self.path[3:] if self.path.startswith("/v1/") else self.path
+                  n = int(self.headers.get("Content-Length") or 0)
+                  body = self.rfile.read(n) if n else None
+                  headers = {k: self.headers[k] for k in ("Authorization", "Content-Type") if k in self.headers}
+                  req = urllib.request.Request(TARGET + sub, data=body, headers=headers, method=self.command)
+                  try:
+                      with urllib.request.urlopen(req, timeout=180) as r:
+                          data = r.read(); self.send_response(r.status); self.send_header("Content-Type", r.headers.get("Content-Type", "application/json")); self.end_headers(); self.wfile.write(data)
+                  except urllib.error.HTTPError as e:
+                      data = e.read(); self.send_response(e.code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(data)
+              do_GET = do_POST = _proxy
+              def log_message(self, *a): pass
+          socketserver.ThreadingTCPServer.allow_reuse_address = True
+          socketserver.ThreadingTCPServer(("0.0.0.0", 18080), Relay).serve_forever()
+          PY
+          nohup python3 /tmp/judge_relay.py >/tmp/judge_relay.log 2>&1 &
+          sleep 1
+
+      - name: Run Selected Heavy Task Batch (1-by-1 with Prune)
+        run: |
+          cd /tmp/ple
+          case "${{ inputs.mode }}" in
+            probe-one)
+              TASKS="engineers-estimate-check"
+              ;;
+            batch-civil)
+              TASKS="footing-settlement-verification fill-compaction-acceptance shoring-design-verification emergency-spillway-check"
+              ;;
+            batch-electrical)
+              TASKS="solar-supplemental-review solar-witness-test-package pre-application-capacity-response permission-to-operate-memo backfeed-energization-reply"
+              ;;
+            batch-fire-and-geo)
+              TASKS="fire-solve-convergence les-mesh-resolution"
+              ;;
+          esac
+          for TID in $TASKS; do
+            echo "=== STARTING $TID ==="
+            df -h /
+            uv run python eval/run.py /tmp/h --env-file local.env --tasks "$TID" || echo "WARN: $TID exited non-zero"
+            docker rm -f $(docker ps -aq) 2>/dev/null || true
+            docker system prune -af >/dev/null 2>&1 || true
+          done
+
+      - name: Upload Produced Artifacts & Run Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-heavy-${{ inputs.mode }}-${{ github.run_number }}
+          path: |
+            /tmp/h/artifacts/
+            /tmp/ple/runs/
+          retention-days: 14
