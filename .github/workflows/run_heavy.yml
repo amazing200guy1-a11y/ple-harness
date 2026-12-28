@@ -47,6 +47,8 @@ jobs:
 
       - name: Checkout Harness
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -125,6 +127,7 @@ jobs:
           PY
           nohup python3 /tmp/judge_relay.py >/tmp/judge_relay.log 2>&1 &
           sleep 1
+          git clone /tmp/h /tmp/test_clone && rm -rf /tmp/test_clone
 
       - name: Run Selected Heavy Task Batch (1-by-1 with Prune)
         env:
@@ -152,6 +155,8 @@ jobs:
               echo "=== FINISHED $TID OK ==="
             else
               echo "WARN: $TID exited non-zero"
+              ls -la /home/runner/.cache/plebench/first-principles-ple/ 2>/dev/null || true
+              tail -n 50 /home/runner/.cache/plebench/first-principles-ple/*.log /home/runner/.cache/plebench/first-principles-ple/*/*.log 2>/dev/null || true
             fi
             ls -la "/tmp/h/artifacts/$TID" 2>/dev/null || echo "NO ARTIFACT DIR FOR $TID"
             docker rm -f $(docker ps -aq) 2>/dev/null || true
