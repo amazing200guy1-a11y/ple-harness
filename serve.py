@@ -74,10 +74,11 @@ CONTEXT_FULL = re.compile(
 PLAN_SHARE = 0.10
 CHECK_SHARE = 0.22
 MIN_STEP_SEC = 120
-MAX_FIX_ROUNDS = 3
+MAX_FIX_ROUNDS = 2
 MAX_PLAN_TURNS = 3
-MAX_WORK_TURNS = 40
-MAX_VERIFY_TURNS = 5
+MAX_WORK_TURNS = 24
+MAX_FIX_TURNS = 8
+MAX_VERIFY_TURNS = 3
 
 client = openai.AsyncOpenAI(max_retries=0, timeout=240)
 
@@ -1100,14 +1101,15 @@ async def solve(session: taskbridge.Session) -> str:
     if cleaned_verdict == "PASS" or not has_time(WRAP_UP_SEC):
       break
     fix_msg = verdict or "Required deliverable or written engineering summary was empty. Create the complete deliverable file now and write your cited summary."
+    compact_history(work_msgs, keep_recent=2)
     work_msgs.append({
         "role": "user",
         "content": (
             f"Verification caught these exact errors:\n{fix_msg}\n\n"
-            "Fix every error, verify again in Python, and reply with your updated summary."
+            "Fix every error concisely in 1-2 Python scripts, verify again, and reply with your updated summary."
         ),
     })
-    summary = await run_agent(ctx, work_msgs, work_tools, WRAP_UP_SEC, MAX_WORK_TURNS, final=True) or summary
+    summary = await run_agent(ctx, work_msgs, work_tools, WRAP_UP_SEC, MAX_FIX_TURNS, final=True, max_turn_tokens=8192) or summary
 
   return summary or session.final_message
 
