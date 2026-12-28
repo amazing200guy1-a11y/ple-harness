@@ -333,11 +333,17 @@ for fp in sorted(set(output_files)):
 # 2. Validate every IFC file with official ifcopenshell.validate (catches ERR_VALIDATE!)
 ifc_files = sorted(set(fp for fp in output_files if fp.lower().endswith(".ifc") and os.path.exists(fp)))
 if ifc_files:
+    for fp in ifc_files:
+        if os.path.getsize(fp) == 0:
+            errors.append(f"IFC empty (0 bytes): {fp}")
+            continue
+        txt_head = open(fp, encoding="utf-8", errors="replace").read(200000)
+        if "IFCBUILDING" not in txt_head.upper():
+            errors.append(f"IFC missing IfcBuilding entities (starter/incomplete file): {fp}")
     try:
         import ifcopenshell, ifcopenshell.validate
         for fp in ifc_files:
             if os.path.getsize(fp) == 0:
-                errors.append(f"IFC empty (0 bytes): {fp}")
                 continue
             m = ifcopenshell.open(fp)
             if hasattr(ifcopenshell.validate, "json_logger"):
@@ -387,6 +393,8 @@ if ifc_files:
                                 json_bad.append(f"{getattr(psv, 'Name', '?')}: {jex}")
                 if json_bad:
                     errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
+    except ImportError:
+        checked.append(f"ifcopenshell not in task env; text IFCBUILDING check ran on {len(ifc_files)} file(s)")
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
@@ -970,6 +978,7 @@ async def run_agent(
   nudges = 0
   timeout_recoveries = 0
   turns = 0
+  recent_sigs: dict[tuple[str, str], int] = {}
   while True:
     left = ctx.session.time_left()
     if (left is not None and left <= stop_at_remaining) or turns >= max_turns:
@@ -1036,8 +1045,18 @@ async def run_agent(
     nudges = 0
     messages.append(turn)
     for call in calls:
-      await ctx.session.log(f"{call['function']['name']} {call['function']['arguments'][:160]}")
-      res = await ctx.run_tool(call["function"])
+      fn_name = call["function"]["name"]
+      fn_args = call["function"]["arguments"]
+      await ctx.session.log(f"{fn_name} {fn_args[:160]}")
+      sig = (fn_name, fn_args.strip())
+      recent_sigs[sig] = recent_sigs.get(sig, 0) + 1
+      if recent_sigs[sig] >= 2 and fn_name in ("bash", "read_file", "batch_read", "read_image"):
+        res = (
+            "DUPLICATE TOOL CALL BLOCKED: You already executed this exact command earlier. "
+            "Do NOT repeat inspect/read commands — move straight to the next step and write/execute your Python solver script via `write_file` + `bash` right now."
+        )
+      else:
+        res = await ctx.run_tool(call["function"])
       messages.append({"role": "tool", "tool_call_id": call["id"], "content": res})
     if ctx.pending_images:
       parts: list[dict[str, Any]] = [
