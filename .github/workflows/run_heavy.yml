@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - name: Free GitHub Runner Disk Space (~50+ GB)
+      - name: Free GitHub Runner Disk Space (~60+ GB)
         uses: jlumbroso/free-disk-space@main
         with:
           android: true
@@ -35,11 +35,14 @@ jobs:
           haskell: true
           large-packages: true
           docker-images: true
+          tool-cache: true
           swap-storage: false
 
-      - name: Check Free Disk & Memory
+      - name: Extra Safe Disk Cleanup & Check Space
         run: |
-          df -h /
+          sudo rm -rf /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h
           free -h
 
       - name: Checkout Harness
@@ -145,9 +148,16 @@ jobs:
           for TID in $TASKS; do
             echo "=== STARTING $TID ==="
             df -h /
-            uv run python eval/run.py /tmp/h --env-file local.env --tasks "$TID" || echo "WARN: $TID exited non-zero"
+            if uv run python eval/run.py /tmp/h --env-file local.env --tasks "$TID"; then
+              echo "=== FINISHED $TID OK ==="
+            else
+              echo "WARN: $TID exited non-zero"
+            fi
+            ls -la "/tmp/h/artifacts/$TID" 2>/dev/null || echo "NO ARTIFACT DIR FOR $TID"
             docker rm -f $(docker ps -aq) 2>/dev/null || true
             docker system prune -af >/dev/null 2>&1 || true
+            docker builder prune -af >/dev/null 2>&1 || true
+            rm -rf ~/.cache/plebench/tasks/* 2>/dev/null || true
           done
 
       - name: Upload Produced Artifacts & Run Logs
