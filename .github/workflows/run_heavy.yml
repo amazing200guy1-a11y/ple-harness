@@ -13,6 +13,14 @@ on:
           - batch-civil
           - batch-electrical
           - batch-fire-and-geo
+      agent_model:
+        description: "Agent model (NVIDIA NIM avoids Gemini daily limits; Gemini still judges rubrics)"
+        required: true
+        default: "nvidia-nemotron"
+        type: choice
+        options:
+          - nvidia-nemotron
+          - gemini-flash-lite
 
 jobs:
   eval-heavy:
@@ -51,22 +59,34 @@ jobs:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
         run: |
           if [ -z "${GEMINI_API_KEY:-}" ]; then
-            echo "ERROR: Add GEMINI_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions!"
+            echo "ERROR: Add GEMINI_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions (needed for rubric judge)!"
+            exit 1
+          fi
+          AGENT_CHOICE="${{ inputs.agent_model }}"
+          if [ "$AGENT_CHOICE" = "nvidia-nemotron" ] && [ -z "${MODEL_API_KEY:-}" ]; then
+            echo "ERROR: Add MODEL_API_KEY (your NVIDIA NIM key) in GitHub Secrets, or select gemini-flash-lite!"
             exit 1
           fi
           rm -rf /tmp/h && cp -r "$GITHUB_WORKSPACE" /tmp/h
+          export AGENT_CHOICE
           python3 - <<'PY'
+          import os
           from pathlib import Path
           p = Path("/tmp/h/submission.yaml")
+          choice = os.environ["AGENT_CHOICE"]
           ls = [l for l in p.read_text().splitlines() if not l.startswith("model_base_url:")]
-          ls = ["model_api: gemini/gemini-3.1-flash-lite-preview" if l.startswith("model_api:") else l for l in ls]
+          if choice == "nvidia-nemotron":
+              rep = "model_api: openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b\nmodel_base_url: https://integrate.api.nvidia.com/v1"
+          else:
+              rep = "model_api: gemini/gemini-3.1-flash-lite-preview"
+          ls = [rep if l.startswith("model_api:") else l for l in ls]
           p.write_text("\n".join(ls) + "\n")
           env_lines = [
-              f"GEMINI_API_KEY={ __import__('os').environ['GEMINI_API_KEY'] }",
+              f"GEMINI_API_KEY={os.environ['GEMINI_API_KEY']}",
               "JUDGE_MODEL=gemini-3.1-flash-lite-preview",
           ]
-          if __import__("os").environ.get("MODEL_API_KEY"):
-              env_lines.append(f"MODEL_API_KEY={__import__('os').environ['MODEL_API_KEY']}")
+          if os.environ.get("MODEL_API_KEY"):
+              env_lines.append(f"MODEL_API_KEY={os.environ['MODEL_API_KEY']}")
           Path("/tmp/ple/local.env").write_text("\n".join(env_lines) + "\n")
           PY
           cat <<'PY' > /tmp/judge_relay.py
