@@ -372,6 +372,19 @@ if ifc_files:
                         checked.append(f"ifcopenshell.geom tessellation PASS ({geom_ok} shapes): {fp}")
                 except Exception:
                     pass
+                # Validate JSON payloads embedded in IFC properties/descriptions
+                json_bad = []
+                for psv in m.by_type("IfcPropertySingleValue"):
+                    nv = getattr(getattr(psv, "NominalValue", None), "wrappedValue", None)
+                    if isinstance(nv, str):
+                        s = nv.strip()
+                        if (s.startswith("{") and "}" in s) or (s.startswith("[") and "]" in s) or s.startswith("{"):
+                            try:
+                                json.loads(s)
+                            except Exception as jex:
+                                json_bad.append(f"{getattr(psv, 'Name', '?')}: {jex}")
+                if json_bad:
+                    errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
