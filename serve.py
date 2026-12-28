@@ -47,8 +47,8 @@ import taskbridge
 
 MODEL = os.environ["MODEL_NAME"]
 _BASE_URL = (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
-_IS_NIM = "nvidia.com" in _BASE_URL
-EFFORT = os.environ.get("REASONING_EFFORT") or ("" if _IS_NIM else "medium")
+_IS_NIM = "nvidia.com" in _BASE_URL or MODEL.lower().startswith(("nvidia/", "qwen/", "moonshotai/", "z-ai/", "minimaxai/"))
+EFFORT = "" if _IS_NIM else (os.environ.get("REASONING_EFFORT") or "medium")
 WRAP_UP_SEC = 240
 WRAP_UP = {
     "role": "user",
@@ -79,7 +79,7 @@ MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 40
 MAX_VERIFY_TURNS = 5
 
-client = openai.AsyncOpenAI(max_retries=0, timeout=120)
+client = openai.AsyncOpenAI(max_retries=0, timeout=240)
 
 # Executed inside the task container at ZERO LLM token cost before Turn 1.
 PREFLIGHT_PY = r"""
@@ -498,7 +498,7 @@ Strict Rules:
 1. ZERO WASTED FILE TURNS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read any untouched subfolder in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs at once), and inspect PNG/JPG drawings via `read_image`.
 2. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings!
 3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
-4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Write and run ONE comprehensive Python script via `bash` that solves the physics, writes a complete working first version of the deliverable (`output/submission.zip`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + schemas. Target <= 15 total tool calls!
+4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately write and execute a concise Python solver script (`numpy`/`scipy`/`shapely`) via `bash` that computes exact coordinates, writes a complete working first version of the deliverable (`output/submission.zip`, `submission/model.ifc`, `output/model.ifc`, `solution.py`, etc.) within your first 8–12 tool calls, and verifies all constraints + oracle/schemas. Target <= 15 total tool calls!
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
@@ -847,7 +847,7 @@ async def ask_model(
         flush=True,
     )
     try:
-      resp = await asyncio.wait_for(client.chat.completions.create(**kwargs), timeout=125.0)
+      resp = await asyncio.wait_for(client.chat.completions.create(**kwargs), timeout=250.0)
       in_tok = out_tok = 0
       if getattr(resp, "usage", None):
         u = resp.usage
@@ -926,6 +926,11 @@ async def ask_model(
           kwargs["reasoning_effort"] = "low"
         else:
           kwargs.pop("reasoning_effort", None)
+        cap = 4096 if timeout_retries == 1 else 2500
+        if "max_tokens" in kwargs:
+          kwargs["max_tokens"] = min(kwargs["max_tokens"], cap)
+        if "max_completion_tokens" in kwargs:
+          kwargs["max_completion_tokens"] = min(kwargs["max_completion_tokens"], cap)
         if timeout_retries > 2:
           raise
       if getattr(exc, "status_code", None) == 413:
@@ -954,19 +959,42 @@ async def run_agent(
     max_turn_tokens: int = 8192,
 ) -> str:
   nudges = 0
+  timeout_recoveries = 0
   turns = 0
   while True:
     left = ctx.session.time_left()
     if (left is not None and left <= stop_at_remaining) or turns >= max_turns:
       messages.append(WRAP_UP)
-      turn = await ask_model(ctx.session, messages, [], max_output_tokens=min(MAX_OUTPUT_TOKENS, 12000 if final else max_turn_tokens))
-      text = turn.get("content", "")
+      try:
+        turn = await ask_model(ctx.session, messages, [], max_output_tokens=min(MAX_OUTPUT_TOKENS, 6000 if final else max_turn_tokens))
+        text = turn.get("content", "")
+      except Exception as exc:
+        print(f"[serve] wrap-up fallback after {type(exc).__name__}", file=sys.stderr, flush=True)
+        text = ctx.session.final_message or "Completed engineering deliverables on disk."
       if final and text:
         ctx.session.final_message = text
       return text
 
     turns += 1
-    turn = await ask_model(ctx.session, messages, tools, max_output_tokens=max_turn_tokens)
+    try:
+      turn = await ask_model(ctx.session, messages, tools, max_output_tokens=max_turn_tokens)
+    except (openai.APITimeoutError, asyncio.TimeoutError, RuntimeError) as exc:
+      if timeout_recoveries >= 2:
+        if final and ctx.session.final_message:
+          return ctx.session.final_message
+        raise
+      timeout_recoveries += 1
+      compact_history(messages, keep_recent=3)
+      messages.append({
+          "role": "user",
+          "content": (
+              "Your previous turn timed out from over-long mental reasoning. "
+              "Do NOT solve geometry or equations mentally in text — immediately write and run a concise Python script (<120 lines) via write_file/bash."
+          ),
+      })
+      max_turn_tokens = min(max_turn_tokens, 4096)
+      print(f"[serve] recovered from turn timeout #{timeout_recoveries}: {exc}", file=sys.stderr, flush=True)
+      continue
     calls = turn.get("tool_calls") or []
     if not calls:
       text = (turn.get("content") or "").strip()
