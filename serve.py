@@ -860,6 +860,7 @@ async def ask_model(
         if in_tok > COMPACT_AT_TOKENS:
           compact_history(messages)
       msg_obj = resp.choices[0].message
+      finish = getattr(resp.choices[0], "finish_reason", None) or ""
       out = msg_obj.model_dump(exclude_none=True)
       raw_reasoning = out.get("reasoning_content") or out.get("reasoning") or ""
       if _IS_NIM:
@@ -868,9 +869,11 @@ async def ask_model(
       if not out.get("content") and not out.get("tool_calls") and raw_reasoning and not tools:
         out["content"] = str(raw_reasoning)[-2500:]
       out.setdefault("content", "")
+      if finish == "length":
+        out["_truncated"] = True
       print(
           f"[serve] ok {time.time() - t0:.1f}s in={in_tok} out={out_tok}"
-          f" tool_calls={len(out.get('tool_calls') or [])}",
+          f" finish={finish} tool_calls={len(out.get('tool_calls') or [])}",
           file=sys.stderr,
           flush=True,
       )
@@ -996,16 +999,33 @@ async def run_agent(
       max_turn_tokens = min(max_turn_tokens, 4096)
       print(f"[serve] recovered from turn timeout #{timeout_recoveries}: {exc}", file=sys.stderr, flush=True)
       continue
+    truncated = bool(turn.pop("_truncated", False))
     calls = turn.get("tool_calls") or []
     if not calls:
       text = (turn.get("content") or "").strip()
-      if text or nudges >= MAX_NUDGES:
+      premature = final and (
+          truncated
+          or len(text) < 280
+          or any(
+              k in text.lower()[:250]
+              for k in ("let me ", "i will now ", "i'll now ", "next i will", "now let's", "i have all critical data")
+          )
+      )
+      if (text and not premature) or nudges >= MAX_NUDGES:
         if final and text:
           ctx.session.final_message = text
         return text
       nudges += 1
-      messages.append(turn)
-      messages.append({"role": "user", "content": "Continue and complete the task or reply with your final summary."})
+      if not truncated and text:
+        messages.append(turn)
+      messages.append({
+          "role": "user",
+          "content": (
+              "Your previous turn hit the output token limit before calling any tool. Skip thinking prose completely and immediately call `write_file` or `bash` right now to write a concise Python solver (<120 lines) and generate the deliverable."
+              if truncated
+              else "Do NOT narrate what you plan to do next. Immediately call `write_file` or `bash` right now to build, verify, and save the deliverable on disk before writing your final summary."
+          ),
+      })
       continue
 
     nudges = 0
@@ -1027,6 +1047,8 @@ async def run_agent(
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
+      if final and turns == 10:
+        note += " [MILESTONE: Turn 10 reached — write and verify a complete first deliverable on disk NOW before any extra exploration.]"
       if isinstance(messages[-1]["content"], list):
         messages[-1]["content"].append({"type": "text", "text": note})
       else:
