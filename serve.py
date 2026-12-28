@@ -78,7 +78,7 @@ MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 40
 MAX_VERIFY_TURNS = 5
 
-client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
+client = openai.AsyncOpenAI(max_retries=2, timeout=180)
 
 # Executed inside the task container at ZERO LLM token cost before Turn 1.
 PREFLIGHT_PY = r"""
