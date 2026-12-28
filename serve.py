@@ -38,16 +38,17 @@ import mimetypes
 import os
 import posixpath
 import re
+import sys
+import time
 from typing import Any
 
 import openai
 import taskbridge
 
 MODEL = os.environ["MODEL_NAME"]
-MAX_EFFORT_MODELS = ("claude", "glm", "gpt-6", "deepseek-v4")
-EFFORT = os.environ.get("REASONING_EFFORT") or (
-    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS) else "high"
-)
+_BASE_URL = (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
+_IS_NIM = "nvidia.com" in _BASE_URL
+EFFORT = os.environ.get("REASONING_EFFORT") or ("" if _IS_NIM else "medium")
 WRAP_UP_SEC = 240
 WRAP_UP = {
     "role": "user",
@@ -78,7 +79,7 @@ MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 40
 MAX_VERIFY_TURNS = 5
 
-client = openai.AsyncOpenAI(max_retries=2, timeout=180)
+client = openai.AsyncOpenAI(max_retries=0, timeout=120)
 
 # Executed inside the task container at ZERO LLM token cost before Turn 1.
 PREFLIGHT_PY = r"""
@@ -827,33 +828,65 @@ async def ask_model(
   kwargs: dict[str, Any] = {
       "model": MODEL,
       "messages": marked(messages),
-      "tools": tools,
       "max_tokens": min(MAX_OUTPUT_TOKENS, max_output_tokens),
       "temperature": 0.1,
   }
+  if tools:
+    kwargs["tools"] = tools
   if EFFORT:
     kwargs["reasoning_effort"] = EFFORT
 
+  timeout_retries = 0
   for attempt, wait in enumerate((*RETRY_WAITS, None)):
+    t0 = time.time()
+    print(
+        f"[serve] call model={MODEL} msgs={len(messages)} tools={len(tools)}"
+        f" max_tok={kwargs.get('max_tokens') or kwargs.get('max_completion_tokens')}"
+        f" effort={kwargs.get('reasoning_effort', 'none')}",
+        file=sys.stderr,
+        flush=True,
+    )
     try:
-      resp = await client.chat.completions.create(**kwargs)
+      resp = await asyncio.wait_for(client.chat.completions.create(**kwargs), timeout=125.0)
+      in_tok = out_tok = 0
       if getattr(resp, "usage", None):
         u = resp.usage
+        in_tok = u.prompt_tokens or 0
+        out_tok = u.completion_tokens or 0
         details = getattr(u, "prompt_tokens_details", None)
         cached = getattr(details, "cached_tokens", 0) if details else 0
-        await session.usage(MODEL, u.prompt_tokens or 0, u.completion_tokens or 0, cached or 0)
-        if (u.prompt_tokens or 0) > COMPACT_AT_TOKENS:
+        await session.usage(MODEL, in_tok, out_tok, cached or 0)
+        if in_tok > COMPACT_AT_TOKENS:
           compact_history(messages)
-      out = resp.choices[0].message.model_dump(exclude_none=True)
+      msg_obj = resp.choices[0].message
+      out = msg_obj.model_dump(exclude_none=True)
+      raw_reasoning = out.get("reasoning_content") or out.get("reasoning") or ""
+      if _IS_NIM:
+        out.pop("reasoning_content", None)
+        out.pop("reasoning", None)
+      if not out.get("content") and not out.get("tool_calls") and raw_reasoning and not tools:
+        out["content"] = str(raw_reasoning)[-2500:]
       out.setdefault("content", "")
+      print(
+          f"[serve] ok {time.time() - t0:.1f}s in={in_tok} out={out_tok}"
+          f" tool_calls={len(out.get('tool_calls') or [])}",
+          file=sys.stderr,
+          flush=True,
+      )
       return out
     except openai.BadRequestError as exc:
       body = str(exc)
+      print(f"[serve] 400 BadRequest: {body[:200]}", file=sys.stderr, flush=True)
       if "temperature" in body and "temperature" in kwargs:
         kwargs.pop("temperature", None)
         continue
-      if "reasoning_effort" in body and "reasoning_effort" in kwargs:
+      if ("reasoning_effort" in body or "reasoning" in body.lower()) and "reasoning_effort" in kwargs:
         kwargs.pop("reasoning_effort", None)
+        for m in messages:
+          if isinstance(m, dict):
+            m.pop("reasoning_content", None)
+            m.pop("reasoning", None)
+        kwargs["messages"] = marked(messages)
         continue
       if "image" in body.lower() and any(isinstance(m.get("content"), list) for m in messages):
         for i, m in enumerate(messages):
@@ -873,17 +906,39 @@ async def ask_model(
         continue
       if CONTEXT_FULL.search(body):
         compact_history(messages, keep_recent=3)
+        kwargs["messages"] = marked(messages)
         continue
       raise
-    except (openai.RateLimitError, openai.APITimeoutError, openai.InternalServerError, openai.APIConnectionError, openai.APIStatusError) as exc:
-      if isinstance(exc, openai.APIStatusError) and getattr(exc, "status_code", None) not in (413, 429, 500, 502, 503, 504):
+    except (
+        openai.RateLimitError,
+        openai.APITimeoutError,
+        asyncio.TimeoutError,
+        openai.InternalServerError,
+        openai.APIConnectionError,
+        openai.APIStatusError,
+    ) as exc:
+      is_timeout = isinstance(exc, (openai.APITimeoutError, asyncio.TimeoutError))
+      if isinstance(exc, openai.APIStatusError) and not is_timeout and getattr(exc, "status_code", None) not in (413, 429, 500, 502, 503, 504):
         raise
+      if is_timeout:
+        timeout_retries += 1
+        if kwargs.get("reasoning_effort") not in (None, "low"):
+          kwargs["reasoning_effort"] = "low"
+        else:
+          kwargs.pop("reasoning_effort", None)
+        if timeout_retries > 2:
+          raise
       if getattr(exc, "status_code", None) == 413:
         compact_history(messages, keep_recent=2)
         kwargs["messages"] = marked(messages)
       if wait is None:
         raise
-      delay = 65 if getattr(exc, "status_code", None) == 413 else wait
+      delay = 65 if getattr(exc, "status_code", None) == 413 else (3 if is_timeout else wait)
+      print(
+          f"[serve] retry {attempt + 1} after {delay}s ({type(exc).__name__}): {str(exc)[:160]}",
+          file=sys.stderr,
+          flush=True,
+      )
       await session.log(f"Retry {attempt + 1} after {delay}s: {exc}")
       await asyncio.sleep(delay)
   raise RuntimeError("Exhausted model retries")
