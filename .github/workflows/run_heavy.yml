@@ -57,9 +57,14 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           if [ -z "${GEMINI_API_KEY:-}" ]; then
             echo "ERROR: Add GEMINI_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions (needed for rubric judge)!"
+            exit 1
+          fi
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "ERROR: Add HF_TOKEN in GitHub Repo Settings -> Secrets and variables -> Actions (needed for gated HuggingFace dev tasks)!"
             exit 1
           fi
           AGENT_CHOICE="${{ inputs.agent_model }}"
@@ -83,6 +88,7 @@ jobs:
           p.write_text("\n".join(ls) + "\n")
           env_lines = [
               f"GEMINI_API_KEY={os.environ['GEMINI_API_KEY']}",
+              f"HF_TOKEN={os.environ['HF_TOKEN']}",
               "JUDGE_MODEL=gemini-3.1-flash-lite-preview",
           ]
           if os.environ.get("MODEL_API_KEY"):
@@ -113,6 +119,8 @@ jobs:
           sleep 1
 
       - name: Run Selected Heavy Task Batch (1-by-1 with Prune)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           cd /tmp/ple
           case "${{ inputs.mode }}" in
