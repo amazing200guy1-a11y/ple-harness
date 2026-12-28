@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - name: Free GitHub Runner Disk Space (~60+ GB)
+      - name: Free GitHub Runner Disk Space (~65+ GB)
         uses: jlumbroso/free-disk-space@main
         with:
           android: true
@@ -36,11 +36,12 @@ jobs:
           large-packages: true
           docker-images: true
           tool-cache: true
-          swap-storage: false
+          preinstalled-runtimes: true
+          swap-storage: true
 
       - name: Extra Safe Disk Cleanup & Check Space
         run: |
-          sudo rm -rf /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
+          sudo rm -rf /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
           docker system prune -af >/dev/null 2>&1 || true
           df -h
           free -h
@@ -82,7 +83,7 @@ jobs:
           fi
           rm -rf /tmp/h && cp -r "$GITHUB_WORKSPACE" /tmp/h
           export AGENT_CHOICE
-          python3 - <<'PY'
+          uv run --project /tmp/ple python - <<'PY'
           import os
           from pathlib import Path
           p = Path("/tmp/h/submission.yaml")
@@ -125,7 +126,7 @@ jobs:
           socketserver.ThreadingTCPServer.allow_reuse_address = True
           socketserver.ThreadingTCPServer(("0.0.0.0", 18080), Relay).serve_forever()
           PY
-          nohup python3 /tmp/judge_relay.py >/tmp/judge_relay.log 2>&1 &
+          nohup uv run --project /tmp/ple python /tmp/judge_relay.py >/tmp/judge_relay.log 2>&1 &
           sleep 1
           git clone /tmp/h /tmp/test_clone && rm -rf /tmp/test_clone
 
