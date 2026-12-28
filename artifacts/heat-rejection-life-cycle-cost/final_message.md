@@ -1,0 +1,5 @@
+The cooling tower heat rejection replacement design for the Papago Federal Center has been completed. The deliverable `output/submission.zip` contains the required cooling tower schedules (`CT_SCHEDULE_P.dxf`), calculation workbooks (`CT_CALC_P.xlsx`), the constraint register, and the design basis.
+
+The design was developed in accordance with the `DC-02` Mechanical Design Criteria, `EC-01` Life-Cycle Cost Analysis Criteria, and other project documents. Conflicts were resolved as documented in the `design_basis.md` file. The cooling tower plants were selected to maximize life-cycle net savings while adhering to all constraints, including reclaimed water allocation, electrical capacity, and tower capability.
+
+The DXF files have been structured to meet the required schema, including the necessary layers (`M-CTWR-SCHD`, `M-CTWR-PLAN`, `G-TBLK`) and entities. The calculation workbooks include the required sheets (`DesignPoint`, `OffDesign`, `WaterBalance`, `Energy`, `LifeCycleCost`) with the specified data.

@@ -1,0 +1,8 @@
+Hi Bianca —
+
+Gordon here. We have completed our formal validation review of the E119 companion simulation in accordance with firm procedure ASME V&V 20. The companion simulation predicts an endurance of S = 131 min against the certified test value of D = 118 min from Red Butte Report RBFMT-25-0918, yielding a model error of E = +13 min. Because our QA acceptance criterion requires |E| <= 11.8 min (10% of D), the companion run narrowly misses formal numerical validation by 1.2 min.
+
+Furthermore, firm QA rules prevent us from adopting your proposed 129 min thermocouple correction as the test baseline without an official reissued report and calibration certificate from Red Butte. For our launch materials and Phase 1 draft Section 7, we are reporting the companion run transparently as an unvalidated thermal benchmark (S = 131 min vs D = 118 min), noting that while it establishes solid transient bulk heating behavior, it cannot be cited as a validated wildfire survival prediction. Once Red Butte reissues the test report with the official calibration revision substantiating 129 min, we will gladly update our validation metrics.
+
+Best regards,
+Gordon

@@ -1,0 +1,40 @@
+MEMORANDUM
+
+DATE: October 31, 2026
+TO: Garrett Nokes, Callaway Land Partners
+FROM: Project Manager, Sundial Engineering & Survey
+SUBJECT: DSR Phase 3 - L-4 Street Tree Revision and 11/30/2026 Resubmittal
+
+Dear Mr. Nokes,
+
+Following your request, we have reviewed the L-4 street tree revision against the current landscape sheets [Citation: DSR_Ph3_Landscape_L1-L4.pdf] and the DSR Phase 3 Resubmittal Tracker [Citation: DSR_Ph3_Resubmittal_Tracker.xlsx].
+
+We can commit to the 11/30/2026 resubmittal date, provided the following workflow is maintained to align with our internal 11/22/2026 completion target:
+
+1. Design Revision: Ocotillo Landscape Studio must finalize the L-4 street tree count revisions. Per Clark County Public Works comment L-4 [Citation: DSR_Ph3_Resubmittal_Tracker.xlsx, Comment Response Log, dated 10/09/2026] and the Shade and Canopy Guidance [Citation: CP-PW-GM-2025-04], the street frontage planting must be revised to 1 tree per 20 linear feet. Based on the 4,160 lf frontage [Citation: Comment L-4], this requires 208 trees, an increase of 150 trees over the 58 currently shown on Sheet L-4 [Citation: DSR_Ph3_Landscape_L1-L4.pdf].
+
+2. Technical Update: The irrigation demand worksheet [Citation: DSR_Irrigation_Demand_Worksheet.xlsx, Tab 1] must be updated to reflect the revised tree count. The new total of 224 trees (208 street + 6 entry + 10 park) will increase the annual irrigation demand from 3.28 acre-feet/year [Citation: DSR_Irrigation_Demand_Worksheet.xlsx, Tab 5] to approximately 4.20 acre-feet/year [Calculation: 3.28 + ((224 - 74) * 2,000 / 325,851), using the 2,000 gallons/tree/year allowance from Tab 4].
+
+3. Quality Control: All revised sheets and the updated irrigation worksheet must undergo internal QC and principal review by 11/22/2026.
+
+4. Assembly: The final resubmittal package will be assembled for delivery to Clark County Public Works by 11/30/2026.
+
+Evidence Summary Table:
+| Item | Value | Source |
+| :--- | :--- | :--- |
+| Frontage | 4,160 lf | Comment L-4 |
+| Required Trees | 208 | 4,160 lf / 20 lf/tree |
+| Current Trees | 58 | Sheet L-4 |
+| Tree Increase | 150 | 208 - 58 |
+| Total Trees | 224 | 208 + 6 + 10 |
+| Current Demand | 3.28 ac-ft/yr | Tab 5 |
+| New Demand | 4.20 ac-ft/yr | Calculation |
+| Allowance | 2,000 gal/tree/yr | Tab 4 |
+
+Please let me know if you have any questions.
+
+Sincerely,
+
+__________________________
+Project Manager
+Sundial Engineering & Survey
