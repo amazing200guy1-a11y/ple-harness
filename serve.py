@@ -836,6 +836,8 @@ async def ask_model(
     kwargs["tools"] = tools
   if EFFORT:
     kwargs["reasoning_effort"] = EFFORT
+  if _IS_NIM:
+    kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
 
   timeout_retries = 0
   for attempt, wait in enumerate((*RETRY_WAITS, None)):
@@ -883,6 +885,9 @@ async def ask_model(
       print(f"[serve] 400 BadRequest: {body[:200]}", file=sys.stderr, flush=True)
       if "temperature" in body and "temperature" in kwargs:
         kwargs.pop("temperature", None)
+        continue
+      if "chat_template_kwargs" in body and "extra_body" in kwargs:
+        kwargs.pop("extra_body", None)
         continue
       if ("reasoning_effort" in body or "reasoning" in body.lower()) and "reasoning_effort" in kwargs:
         kwargs.pop("reasoning_effort", None)
