@@ -48,10 +48,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Clone google-research/ple
+      - name: Clone google-research/ple & Install Harbor
         run: |
           git clone --depth 1 https://github.com/google-research/ple /tmp/ple
           cd /tmp/ple && uv sync
+          uv tool install harbor==0.20.0 --with websockets
+          export PATH="$HOME/.local/bin:$PATH"
+          harbor --help >/dev/null
 
       - name: Prepare Local Harness Copy & Judge Relay
         env:
@@ -90,6 +93,8 @@ jobs:
               f"GEMINI_API_KEY={os.environ['GEMINI_API_KEY']}",
               f"HF_TOKEN={os.environ['HF_TOKEN']}",
               "JUDGE_MODEL=gemini-3.1-flash-lite-preview",
+              "JUDGE_BASE_URL=http://127.0.0.1:18080/v1",
+              f"JUDGE_API_KEY={os.environ['GEMINI_API_KEY']}",
           ]
           if os.environ.get("MODEL_API_KEY"):
               env_lines.append(f"MODEL_API_KEY={os.environ['MODEL_API_KEY']}")
