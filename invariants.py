@@ -185,12 +185,50 @@ def extract_expected_deliverables(instruction: str) -> list[str]:
     hits: list[str] = []
     exts = r"(?:zip|ifc|py|xlsx|xlsm|docx|pdf|csv|json|md|txt)"
     for pat in (
-        rf"(?:output|submission)/[A-Za-z0-9_.\-/]+\.{exts}",
-        rf"(?:saved?\s+(?:to|as|at|in)|write\s+to|export\s+to|deliverable[:\s]+)\s*[`\"']?([A-Za-z0-9_.\-/]+\.{exts})[`\"']?",
+        rf"(?:output|submission|Correspondence/[A-Za-z0-9_.\-]+)/[A-Za-z0-9_.\-/]+\.{exts}",
+        rf"(?:/filesystem|/app)/[A-Za-z0-9_.\-/]+\.(?:zip|ifc|py|xlsx|xlsm|docx|pdf)",
+        rf"(?:saved?\s+(?:to|as|at|in)|write\s+to|export\s+to|deliverable[:\s]+|submit\s+|produce\s+|create\s+|generate\s+|named?[:\s]+)\s*[`\"']?([A-Za-z0-9_.\-/]+\.{exts})[`\"']?",
         r"`([A-Za-z0-9_.\-/]*(?:submission\.zip|model\.ifc|solution\.py|[A-Za-z0-9_.\-/]+\.(?:docx|pdf|xlsx)))`",
     ):
         for m in re.finditer(pat, instruction or "", flags=re.IGNORECASE):
             val = (m.group(1) if m.lastindex else m.group(0)).strip("`\"' .,;:")
-            if val and val not in hits:
+            low = val.lower()
+            if val and not low.startswith(("http", "criteria/", "specs/", "template", "reference")) and val not in hits:
                 hits.append(val)
     return hits[:10]
+
+
+def audit_zip_entries_safety(names: Sequence[str]) -> tuple[bool, str]:
+    """Invariant: blocks relative traversal ('..'), absolute paths, or Windows backslashes inside ZIPs."""
+    bad = [
+        n for n in names
+        if n.startswith(("/", "\\")) or ".." in n.replace("\\", "/").split("/")
+    ]
+    if bad:
+        return False, f"Unsafe ZIP member path(s) (must not contain '..' or leading '/'): {bad[:5]}"
+    return True, "OK"
+
+
+def is_stub_json_payload(payload: Any) -> bool:
+    """Invariant: detects empty or zeroed-out JSON deliverable payloads (all {}, [], or 0)."""
+    if isinstance(payload, dict):
+        if not payload:
+            return True
+        vals = list(payload.values())
+        if all(isinstance(v, (dict, list)) and len(v) == 0 for v in vals):
+            return True
+        non_trivial = 0
+        for v in vals:
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                if v != 0:
+                    non_trivial += 1
+            elif isinstance(v, str):
+                if v.strip() and v.strip().lower() not in ("dummy", "placeholder", "tbd", "todo", "none", "n/a"):
+                    non_trivial += 1
+            elif isinstance(v, (dict, list)):
+                if len(v) > 0 and not is_stub_json_payload(v):
+                    non_trivial += 1
+        return non_trivial == 0
+    if isinstance(payload, list):
+        return len(payload) == 0 or all(is_stub_json_payload(x) for x in payload)
+    return False

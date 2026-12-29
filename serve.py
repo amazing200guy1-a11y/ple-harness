@@ -77,8 +77,8 @@ CHECK_SHARE = 0.22
 MIN_STEP_SEC = 120
 MAX_FIX_ROUNDS = 2
 MAX_PLAN_TURNS = 3
-MAX_WORK_TURNS = 45
-MAX_FIX_TURNS = 12
+MAX_WORK_TURNS = 55
+MAX_FIX_TURNS = 16
 MAX_VERIFY_TURNS = 3
 
 client = openai.AsyncOpenAI(max_retries=0, timeout=240)
@@ -101,6 +101,7 @@ for extra in ("/app/files", "/filesystem"):
         roots.append(extra)
 
 seen = set()
+snapshot = {}
 for r in roots:
     for dirpath, dirnames, filenames in os.walk(r):
         dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__", "node_modules", ".venv")]
@@ -110,14 +111,15 @@ for r in roots:
                 continue
             seen.add(fp)
             try:
-                sz = os.path.getsize(fp)
+                st = os.stat(fp)
+                sz, mt = st.st_size, st.st_mtime
             except OSError:
-                sz = -1
-            out["files"].append(f"{fp} ({sz} B)")
-            if len(out["files"]) >= 160:
-                break
-        if len(out["files"]) >= 160:
-            break
+                sz, mt = -1, 0.0
+            snapshot[fp] = [sz, mt]
+            if len(out["files"]) < 800:
+                out["files"].append(f"{fp} ({sz} B)")
+with open("/tmp/preflight_snapshot.json", "w", encoding="utf-8") as _sf:
+    json.dump(snapshot, _sf)
 
 # Compact previews of small markdown/json/txt/py specification files
 for entry in out["files"]:
@@ -258,7 +260,7 @@ digest = {
     "digest_file": "/tmp/project_digest.txt",
     "file_count": len(out["files"]),
     "templates": templates[:20],
-    "files": [os.path.relpath(f.rsplit(" (", 1)[0], task_root) for f in out["files"][:140]],
+    "files": [os.path.relpath(f.rsplit(" (", 1)[0], task_root) for f in out["files"][:260]],
     "key_previews": {d["path"]: d.get("preview", "")[:350] for d in out["docs"][:4] if d.get("preview")},
 }
 print(json.dumps(digest, indent=1)[:5500])
@@ -268,16 +270,25 @@ if project_digest:
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.
 POSTFLIGHT_PY = r"""
-import os, json, glob, subprocess, zipfile, py_compile
+import os, json, glob, subprocess, zipfile, py_compile, hashlib, io
 
 EXPECTED_DELIVERABLES = __EXPECTED_DELIVERABLES__
 errors = []
 checked = []
 
+pre_snap = {}
+if os.path.exists("/tmp/preflight_snapshot.json"):
+    try:
+        pre_snap = json.load(open("/tmp/preflight_snapshot.json", encoding="utf-8"))
+    except Exception:
+        pass
+
 search_roots = list(dict.fromkeys([os.getcwd(), "/app/files", "/filesystem", "/app/output"]))
 all_files_on_disk = []
 output_files = []
 created_deliverables = []
+new_or_modified = []
+DELIV_EXTS = (".zip", ".ifc", ".xlsx", ".xlsm", ".docx", ".pdf", ".dxf")
 for r in search_roots:
     if not os.path.exists(r):
         continue
@@ -288,10 +299,21 @@ for r in search_roots:
                 continue
             fp = os.path.join(dp, fn)
             all_files_on_disk.append(fp)
-            if any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
+            try:
+                st = os.stat(fp)
+                prev = pre_snap.get(fp)
+                is_changed = (prev is None) or (st.st_size != prev[0]) or (st.st_mtime > prev[1] + 0.05)
+            except OSError:
+                is_changed = False
+            if is_changed and fn.lower().endswith(DELIV_EXTS + (".py", ".csv", ".md", ".json", ".txt")):
+                new_or_modified.append(fp)
+            if (is_changed and fn.lower().endswith(DELIV_EXTS)) or any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
                 output_files.append(fp)
-            if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip"):
+            if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip") or (is_changed and fn.lower().endswith((".pdf", ".docx", ".zip", ".ifc", ".xlsx"))):
                 created_deliverables.append(fp)
+
+if not created_deliverables:
+    errors.append("NO DELIVERABLE FILE CREATED ON DISK — write the actual required .pdf/.docx/.zip/.ifc/.py file, do NOT just reply in chat text.")
 
 # Check that expected deliverable paths mentioned in instruction actually exist and are non-empty
 if EXPECTED_DELIVERABLES:
@@ -318,16 +340,37 @@ if EXPECTED_DELIVERABLES:
                 except Exception as dex:
                     errors.append(f"Corrupt DOCX {fp_hit}: {dex}")
 
-# 0. Auto-mirror /filesystem/<task>/output/* <-> /filesystem/filesystem/<task>/output/* (Dual-Path Cliff Fix)
+# Validate all created/output PDFs cleanly
+for fp_pdf in sorted(set(fp for fp in (output_files + created_deliverables) if fp.lower().endswith(".pdf") and os.path.exists(fp))):
+    try:
+        try:
+            import pymupdf
+            pdoc = pymupdf.open(fp_pdf)
+            npages = len(pdoc)
+            ptxt = "\n".join(p.get_text("text") for p in pdoc[:6])
+        except ImportError:
+            import pypdf
+            prd = pypdf.PdfReader(fp_pdf)
+            npages = len(prd.pages)
+            ptxt = "\n".join((p.extract_text() or "") for p in prd.pages[:6])
+        if npages < 1 or len(ptxt.strip()) < 150:
+            errors.append(f"PDF deliverable empty/blank ({npages} pages, {len(ptxt.strip())} chars): {fp_pdf}")
+        else:
+            checked.append(f"PDF valid ({npages} pages, {len(ptxt.strip())} chars): {fp_pdf}")
+    except Exception as pex:
+        errors.append(f"Corrupt PDF {fp_pdf}: {pex}")
+
+# 0. Auto-mirror /filesystem/<task>/output/* <-> /filesystem/filesystem/<task>/output/* keeping NEWEST mtime
 import shutil
 for fp in list(output_files):
     if fp.startswith("/filesystem/") and "/output/" in fp:
         alt = fp.replace("/filesystem/", "/filesystem/filesystem/", 1) if not fp.startswith("/filesystem/filesystem/") else fp.replace("/filesystem/filesystem/", "/filesystem/", 1)
-        if not os.path.exists(alt) and os.path.exists(fp):
+        if alt != fp and os.path.exists(fp):
             try:
-                os.makedirs(os.path.dirname(alt), exist_ok=True)
-                shutil.copy2(fp, alt)
-                checked.append(f"Mirrored dual-path deliverable -> {alt}")
+                if not os.path.exists(alt) or os.path.getmtime(fp) > os.path.getmtime(alt) + 0.5:
+                    os.makedirs(os.path.dirname(alt), exist_ok=True)
+                    shutil.copy2(fp, alt)
+                    checked.append(f"Synced dual-path deliverable -> {alt}")
             except Exception:
                 pass
 
@@ -409,12 +452,21 @@ if ifc_files:
                 if json_bad:
                     errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
     except ImportError:
-        checked.append(f"ifcopenshell not in task env; text IFCBUILDING check ran on {len(ifc_files)} file(s)")
+        n_lines = txt_head.count("\n")
+        if os.path.getsize(fp) < 12000 or "IFCSITE" not in txt_head.upper() or n_lines < 60:
+            errors.append(f"IFC missing IfcSite or too small/stub without ifcopenshell ({os.path.getsize(fp)} B, {n_lines} lines): {fp}")
+        else:
+            checked.append(f"ifcopenshell not in task env; text IFC check ran ({os.path.getsize(fp)} B)")
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
 # 3. Validate ZIP archives & inner deliverable completeness (Zero-Token Toy-Stub Blocker!)
-import io
+import sys; sys.path.append("/tmp")
+try:
+    import invariants as _inv
+except Exception:
+    _inv = None
+
 for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") and os.path.exists(fp))):
     try:
         with zipfile.ZipFile(fp) as zf:
@@ -422,12 +474,49 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
             if not names:
                 errors.append(f"Empty ZIP archive: {fp}")
             else:
+                bad_paths = [n for n in names if n.startswith(("/", "\\")) or ".." in n.replace("\\", "/").split("/")]
+                if bad_paths:
+                    errors.append(f"Unsafe '..' or absolute member path(s) in ZIP {fp}: {bad_paths[:5]} — pack clean relative paths inside ZIP!")
                 checked.append(f"ZIP OK ({len(names)} entries): {fp}")
+                hash_by_ext = {}
                 for zn in names:
                     zlow = zn.lower()
                     zinfo = zf.getinfo(zn)
-                    if zlow.endswith(".md") and zinfo.file_size < 120:
+                    raw_bytes = zf.read(zn)
+                    if not zn.endswith("/") and zinfo.file_size > 0:
+                        ext = os.path.splitext(zlow)[1]
+                        if ext in (".xlsx", ".xlsm", ".dxf", ".csv", ".json"):
+                            h = hashlib.sha256(raw_bytes).hexdigest()
+                            hash_by_ext.setdefault((ext, h), []).append(zn)
+                    if zlow.endswith(".md") and (zinfo.file_size < 120 or "dummy content" in raw_bytes.decode("utf-8", errors="replace").lower()):
                         errors.append(f"Toy/stub markdown in ZIP ({zinfo.file_size} B): {zn} — populate complete engineering content")
+                    elif zlow.endswith(".json"):
+                        try:
+                            jobj = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+                            if _inv and _inv.is_stub_json_payload(jobj):
+                                errors.append(f"Empty/zeroed stub JSON in ZIP: {zn} — populate real computed engineering objects!")
+                            elif not jobj:
+                                errors.append(f"Empty JSON in ZIP: {zn}")
+                        except Exception as jex:
+                            errors.append(f"Invalid JSON in ZIP {zn}: {jex}")
+                    elif zlow.endswith(".docx"):
+                        try:
+                            import docx
+                            d_obj = docx.Document(io.BytesIO(raw_bytes))
+                            txt_len = sum(len(p.text.strip()) for p in d_obj.paragraphs) + sum(len(c.text.strip()) for t in d_obj.tables for r in t.rows for c in r.cells)
+                            if txt_len < 120:
+                                errors.append(f"Empty/stub DOCX in ZIP ({txt_len} chars): {zn}")
+                        except Exception as dex:
+                            errors.append(f"Corrupt DOCX in ZIP {zn} (build cleanly via python-docx): {dex}")
+                    elif zlow.endswith(".pdf"):
+                        try:
+                            import pypdf
+                            prd = pypdf.PdfReader(io.BytesIO(raw_bytes))
+                            ptxt = "\n".join((p.extract_text() or "") for p in prd.pages[:4])
+                            if len(prd.pages) < 1 or len(ptxt.strip()) < 150:
+                                errors.append(f"Empty/stub PDF in ZIP ({len(prd.pages)} pages, {len(ptxt.strip())} chars): {zn}")
+                        except Exception as pex:
+                            errors.append(f"Corrupt PDF in ZIP {zn}: {pex}")
                     elif zlow.endswith(".csv"):
                         rows = [r for r in zf.read(zn).decode("utf-8", errors="replace").splitlines() if r.strip()]
                         data_rows = max(0, len(rows) - 1)
@@ -474,6 +563,9 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                             errors.append(f"Excel formula errors in ZIP {zn}: " + ", ".join(bad_zip_cells))
                         else:
                             checked.append(f"XLSX in ZIP (sheets={wb.sheetnames[:8]}): {zn}")
+                for (ext, _h), dup_names in hash_by_ext.items():
+                    if len(dup_names) >= 2:
+                        errors.append(f"Cloned/identical {ext} files inside ZIP ({fp}): {dup_names} — compute each building/system separately!")
     except Exception as exc:
         errors.append(f"Corrupt ZIP {fp}: {exc}")
 
@@ -522,7 +614,9 @@ Strict Rules:
 1. ZERO WASTED FILE TURNS, ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run repeated single-page `doc[i]` or single-file `read_file` turns! Read untouched subfolders in 1 `batch_read` or 1 compound bash script. For ANY multi-page PDF (drawings/schedules/specs), extract ALL pages (`for i, p in enumerate(doc): ...`) in ONE single Python pass (writing full text to `/tmp/pdf_dump.txt` and searching/printing every matching sheet, continuation page, General Notes, and Structure/Detail Schedule — never skipping pages via `| head` or partial page lists!). Render dense vector/diagram sheets at `180-220 DPI` only when needed and inspect with `read_image`.
 2. GROUND TRUTH, AS-BUILT SUPREMACY & DEEP RECONCILIATION: Extract every dimension, invert/elevation, load, depth/size threshold surcharge, note, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings! If an audit or check initially appears to say "0 changes / everything matches", STOP and assume you missed a sheet continuation, structure schedule, note, surcharge item, or omitted element — re-check all plan pages, notes, and schedules systematically!
 3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
-4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash` so any schema/KeyError can be patched cleanly in 1 turn. Write a complete working first version of the deliverable (`output/submission.zip`, `submission/model.ifc`, `output/model.ifc`, `solution.py`, etc.) by Turn 12, then refine & verify.
+4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash`. Write a complete working first version of EVERY required file on disk by Turn 12, then refine & verify.
+   - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` (via `reportlab`/`weasyprint`/`libreoffice --headless --convert-to pdf` or `pymupdf` PDF writer) / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
+   - CLEAN RELATIVE ZIPs & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER clone identical placeholder files or leave empty `{}`/`0` fields in JSON deliverables — compute every building/system separately with real engineering data!
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
@@ -634,14 +728,15 @@ class HarnessContext:
     self.pending_images: list[tuple[str, str, str]] = []
 
   async def inject_formulas(self) -> None:
-    try:
-      src = posixpath.join(posixpath.dirname(__file__), "ep_formulas.py")
-      if os.path.exists(src):
-        data = open(src, encoding="utf-8").read()
-        await self.session.write_file("/tmp/ep_formulas.py", data)
-        await self.session.log(f"Injected /tmp/ep_formulas.py ({len(data)} B)")
-    except Exception as exc:
-      await self.session.log(f"inject_formulas skipped: {exc}")
+    for fname in ("ep_formulas.py", "invariants.py"):
+      try:
+        src = posixpath.join(posixpath.dirname(__file__), fname)
+        if os.path.exists(src):
+          data = open(src, encoding="utf-8").read()
+          await self.session.write_file(f"/tmp/{fname}", data)
+          await self.session.log(f"Injected /tmp/{fname} ({len(data)} B)")
+      except Exception as exc:
+        await self.session.log(f"inject {fname} skipped: {exc}")
 
   async def run_probe(self, label: str, script: str) -> str:
     try:
@@ -694,6 +789,10 @@ class HarnessContext:
     if posixpath.isabs(path):
       return path
     base = self.task_root or self.session.workdir
+    if base.rstrip("/").endswith("/filesystem") and path.startswith("filesystem/"):
+      path = path[len("filesystem/"):]
+    elif base.rstrip("/").endswith("/app/files") and path.startswith("app/files/"):
+      path = path[len("app/files/"):]
     return posixpath.normpath(posixpath.join(base, path))
 
   def bash_cmd(self, command: str) -> str:

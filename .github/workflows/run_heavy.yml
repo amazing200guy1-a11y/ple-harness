@@ -60,6 +60,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         task: ${{ fromJSON(needs.plan.outputs.tasks) }}
     steps:
@@ -75,13 +76,21 @@ jobs:
           preinstalled-runtimes: true
           swap-storage: true
 
-      - name: Extra Safe Disk Cleanup & Check Space
+      - name: Extra Safe Disk Cleanup, Swap on /mnt & Offload Cache/Tmp
         run: |
           sudo apt-get purge -y 'clang*' 'llvm*' 'postgresql*' 'mysql*' 'snapd' 2>/dev/null || true
           sudo apt-get autoremove -y 2>/dev/null || true
-          sudo rm -rf /snap /var/lib/snapd /var/cache/snapd /usr/lib/llvm* /usr/share/clang* /usr/share/powershell* /usr/lib/postgresql* /usr/share/mysql* /usr/share/texlive* /usr/local/share/powershell /var/log/journal/* /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
+          sudo rm -rf /snap /var/lib/snapd /var/cache/snapd /usr/lib/llvm* /usr/share/clang* /usr/share/powershell* /usr/lib/postgresql* /usr/share/mysql* /usr/share/texlive* /usr/local/share/powershell /var/log/journal/* /opt/az /opt/microsoft /opt/google /opt/pipx* /opt/hostedtoolcache/* /home/linuxbrew /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
           docker system prune -af >/dev/null 2>&1 || true
-          df -h /
+          if [ -d /mnt ]; then
+            sudo mkdir -p /mnt/tmp /mnt/hf_cache /mnt/ple_cache && sudo chmod 1777 /mnt/tmp && sudo chown -R "$USER":"$USER" /mnt/hf_cache /mnt/ple_cache
+            mkdir -p ~/.cache && rm -rf ~/.cache/plebench && ln -s /mnt/ple_cache ~/.cache/plebench
+            if [ ! -f /mnt/swapfile ] && [ "$(df -Pm /mnt | awk 'NR==2{print $4}')" -gt 6000 ]; then
+              sudo fallocate -l 4G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile || true
+            fi
+          fi
+          df -h / /mnt
+          free -m
 
       - name: Checkout Harness
         uses: actions/checkout@v4
@@ -175,17 +184,34 @@ jobs:
       - name: Run Single Heavy Task on Clean 60GB Runner
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HOME: /mnt/hf_cache
+          TMPDIR: /mnt/tmp
         run: |
           cd /tmp/ple
           TID="${{ matrix.task }}"
+          sleep $((RANDOM % 18))
           echo "=== STARTING $TID ==="
-          df -h /
+          df -h / /mnt
+          free -m
+          (
+            while true; do
+              sleep 120
+              echo "[HEARTBEAT $(date +%H:%M:%S)] root_avail=$(df -h / | awk 'NR==2{print $4}') mnt_avail=$(df -h /mnt | awk 'NR==2{print $4}') ram_avail=$(free -m | awk 'NR==2{print $7}')MB"
+            done
+          ) &
+          HB_PID=$!
+          set +e
           uv run python eval/run.py /tmp/h --env-file local.env --tasks "$TID"
+          RC=$?
+          set -e
+          kill $HB_PID 2>/dev/null || true
+          df -h / /mnt
           docker rm -f $(docker ps -aq) 2>/dev/null || true
           docker system prune -af >/dev/null 2>&1 || true
           docker builder prune -af >/dev/null 2>&1 || true
-          rm -rf ~/.cache/plebench/tasks/* ~/.cache/huggingface 2>/dev/null || true
+          rm -rf /mnt/hf_cache/* ~/.cache/plebench/tasks/* ~/.cache/huggingface 2>/dev/null || true
           ls -la "/tmp/h/artifacts/$TID" 2>/dev/null || echo "NO ARTIFACT DIR FOR $TID"
+          exit $RC
 
       - name: Upload Task Artifact & Logs
         if: always()

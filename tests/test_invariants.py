@@ -182,6 +182,22 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertAlmostEqual(vs["1"], 20.0, places=5)
         self.assertAlmostEqual(vs["2"], 10.0, places=5)
 
+    def test_invariant_11_deliverable_extraction_zip_safety_and_json_stubs(self):
+        reqs = inv.extract_expected_deliverables(
+            "Deliver the final disposition memo to /filesystem/CFDME-2025-041_transient_solve_disposition_revA.pdf "
+            "and archive package in `output/submission.zip`."
+        )
+        self.assertIn("/filesystem/CFDME-2025-041_transient_solve_disposition_revA.pdf", reqs)
+        self.assertIn("output/submission.zip", reqs)
+
+        ok_zip, _ = inv.audit_zip_entries_safety(["calc.xlsx", "specs/26_05_73.docx"])
+        self.assertTrue(ok_zip)
+        bad_zip, _ = inv.audit_zip_entries_safety(["CT_CALC.xlsx", "../constraint_register.csv"])
+        self.assertFalse(bad_zip)
+
+        self.assertTrue(inv.is_stub_json_payload({"rigs_mobilised": 0, "pads": {}, "pads_improved": []}))
+        self.assertFalse(inv.is_stub_json_payload({"rigs_mobilised": 2, "pads": {"P1": "SPREAD"}}))
+
 
 if __name__ == "__main__":
     unittest.main()
