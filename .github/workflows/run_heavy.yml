@@ -41,9 +41,12 @@ jobs:
 
       - name: Extra Safe Disk Cleanup & Check Space
         run: |
-          sudo rm -rf /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
+          sudo apt-get purge -y 'clang*' 'llvm*' 'postgresql*' 'mysql*' 'snapd' 2>/dev/null || true
+          sudo apt-get autoremove -y 2>/dev/null || true
+          sudo rm -rf /snap /var/lib/snapd /var/cache/snapd /usr/lib/llvm* /usr/share/clang* /usr/share/powershell* /usr/lib/postgresql* /usr/share/mysql* /usr/share/texlive* /usr/local/share/powershell /var/log/journal/* /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
           docker system prune -af >/dev/null 2>&1 || true
           df -h
+          du -xh -d 2 /usr /var /opt 2>/dev/null | sort -h | tail -n 15 || true
           free -h
 
       - name: Checkout Harness
@@ -53,12 +56,17 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
 
       - name: Clone google-research/ple & Install Harbor
         run: |
+          export UV_NO_CACHE=1
           git clone --depth 1 https://github.com/google-research/ple /tmp/ple
-          cd /tmp/ple && uv sync
-          uv tool install harbor==0.20.0 --with websockets
+          rm -rf /tmp/ple/.git
+          cd /tmp/ple && uv sync --no-cache
+          uv tool install --no-cache harbor==0.20.0 --with websockets
+          rm -rf ~/.cache/uv ~/.cache/pip /tmp/pip* 2>/dev/null || true
           export PATH="$HOME/.local/bin:$PATH"
           harbor --help >/dev/null
 
