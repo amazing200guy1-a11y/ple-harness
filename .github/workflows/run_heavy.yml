@@ -12,6 +12,7 @@ on:
           - batch-civil
           - batch-electrical
           - batch-fire-and-geo
+          - batch-zeros
           - probe-one
       agent_model:
         description: "Agent model (NVIDIA NIM avoids Gemini daily limits; Gemini still judges rubrics)"
@@ -51,6 +52,9 @@ jobs:
               batch-fire-and-geo)
                 echo 'tasks=["fire-solve-convergence","les-mesh-resolution"]' >> "$GITHUB_OUTPUT"
                 ;;
+              batch-zeros)
+                echo 'tasks=["data-center-site-model","data-hall-device-takeoff","data-hall-mep-routing","data-hall-mep-routing-offset","division-26-specifications","fire-solve-convergence","foundation-strategy","heat-rejection-life-cycle-cost","seismic-diaphragm-shear","wind-diaphragm-shear"]' >> "$GITHUB_OUTPUT"
+                ;;
             esac
           fi
 
@@ -76,20 +80,48 @@ jobs:
           preinstalled-runtimes: true
           swap-storage: true
 
-      - name: Extra Safe Disk Cleanup, Swap on /mnt & Offload Cache/Tmp
+      - name: Extra Safe Disk Cleanup, zstd-Btrfs Docker, zram Swap & Cache Offload
         run: |
+          if ! command -v mkfs.btrfs >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs 2>/dev/null || true
+          fi
           sudo apt-get purge -y 'clang*' 'llvm*' 'postgresql*' 'mysql*' 'snapd' 2>/dev/null || true
           sudo apt-get autoremove -y 2>/dev/null || true
-          sudo rm -rf /snap /var/lib/snapd /var/cache/snapd /usr/lib/llvm* /usr/share/clang* /usr/share/powershell* /usr/lib/postgresql* /usr/share/mysql* /usr/share/texlive* /usr/local/share/powershell /var/log/journal/* /opt/az /opt/microsoft /opt/google /opt/pipx* /opt/hostedtoolcache/* /home/linuxbrew /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
+          sudo rm -rf /snap /var/lib/snapd /var/cache/snapd /usr/lib/llvm* /usr/share/clang* /usr/share/powershell* /usr/lib/postgresql* /usr/share/mysql* /usr/share/texlive* /usr/local/share/powershell /var/log/journal/* /opt/az /opt/microsoft /opt/google /opt/pipx* /opt/hostedtoolcache/* /home/linuxbrew /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* /var/lib/apt/lists/* ~/.rustup ~/.cargo 2>/dev/null || true
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
           docker system prune -af >/dev/null 2>&1 || true
+          BTRFS_OK=0
+          if command -v mkfs.btrfs >/dev/null 2>&1 && (modprobe btrfs 2>/dev/null || sudo modprobe btrfs 2>/dev/null); then
+            sudo systemctl stop docker docker.socket containerd 2>/dev/null || true
+            sudo rm -rf /var/lib/docker/*
+            sudo truncate -s 95G /var_docker_btrfs.img
+            if sudo mkfs.btrfs -f /var_docker_btrfs.img >/dev/null 2>&1 && sudo mount -o loop,compress-force=zstd:1,noatime /var_docker_btrfs.img /var/lib/docker; then
+              echo '{"storage-driver": "btrfs"}' | sudo tee /etc/docker/daemon.json >/dev/null
+              if sudo systemctl start docker && sudo docker info >/dev/null 2>&1; then
+                BTRFS_OK=1
+                echo "Docker BTRFS+zstd mounted cleanly!"
+              fi
+            fi
+            if [ "$BTRFS_OK" -eq 0 ]; then
+              echo "BTRFS fallback -> reverting to overlay2"
+              sudo systemctl stop docker docker.socket containerd 2>/dev/null || true
+              sudo umount /var/lib/docker 2>/dev/null || true
+              sudo rm -f /var_docker_btrfs.img /etc/docker/daemon.json
+              sudo systemctl start docker
+            fi
+          fi
+          ZRAM_OK=0
+          if sudo modprobe zram 2>/dev/null && [ -b /dev/zram0 ]; then
+            echo 3G | sudo tee /sys/block/zram0/disksize >/dev/null 2>&1 && sudo mkswap /dev/zram0 >/dev/null 2>&1 && sudo swapon /dev/zram0 >/dev/null 2>&1 && ZRAM_OK=1 && echo "zram 3G swap active (0 disk used)!"
+          fi
           if [ -d /mnt ]; then
             sudo mkdir -p /mnt/tmp /mnt/hf_cache /mnt/ple_cache && sudo chmod 1777 /mnt/tmp && sudo chown -R "$USER":"$USER" /mnt/hf_cache /mnt/ple_cache
             mkdir -p ~/.cache && rm -rf ~/.cache/plebench && ln -s /mnt/ple_cache ~/.cache/plebench
-            if [ ! -f /mnt/swapfile ] && [ "$(df -Pm /mnt | awk 'NR==2{print $4}')" -gt 6000 ]; then
-              sudo fallocate -l 4G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile || true
+            if [ "$ZRAM_OK" -eq 0 ] && [ ! -f /mnt/swapfile ] && [ "$(df -Pm /mnt | awk 'NR==2{print $4}')" -gt 6000 ]; then
+              sudo fallocate -l 1500M /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile || true
             fi
           fi
-          df -h / /mnt
+          df -h / /mnt /var/lib/docker
           free -m
 
       - name: Checkout Harness
