@@ -269,6 +269,48 @@
       "final_message": "0611f4ebea24f904b447b46c4b43bc33c22f6a76",
       "deleted": [],
       "skipped": []
+    },
+    "emergency-spillway-check": {
+      "run": "first-principles-ple-20261229-153121",
+      "trial": "emergency-spillway-check__82PnHb8",
+      "ended": "ok",
+      "reward": 0.351351,
+      "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "7db916e4ef73fd7f4fbfcddf7b2748381893e34b"
+      },
+      "final_message": "2d317f09a1014347f81adf7e9b8f9553b7a3f59e",
+      "deleted": [],
+      "skipped": []
+    },
+    "fill-compaction-acceptance": {
+      "run": "first-principles-ple-20261229-153130",
+      "trial": "fill-compaction-acceptance__pWC6Z6p",
+      "ended": "ok",
+      "reward": 1.0,
+      "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/Thelbridge_Materials_Acceptance_Fill_Compaction_2026-0708.docx": "f23b86556ea574a0a27c3b3abaa0ac023117f267"
+      },
+      "final_message": "b1312eb75f03ab6fa3ddef8343155e736c2ab1f4",
+      "deleted": [],
+      "skipped": []
+    },
+    "shoring-design-verification": {
+      "run": "first-principles-ple-20261229-153129",
+      "trial": "shoring-design-verification__8zNCh8b",
+      "ended": "ok",
+      "reward": 1.0,
+      "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/Thelbridge_Verification_Memo_Item048_BlockB.docx": "0213f9deed294c826a97908054583f9957c7911a"
+      },
+      "final_message": "2bf52f0617b70f350857fb9d1339ab16d1f64758",
+      "deleted": [],
+      "skipped": []
     }
   }
 }
