@@ -74,7 +74,7 @@ CONTEXT_FULL = re.compile(
 )
 PLAN_SHARE = 0.10
 CHECK_SHARE = 0.22
-MIN_STEP_SEC = 120
+MIN_STEP_SEC = 25
 MAX_FIX_ROUNDS = 2
 MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 55
@@ -452,11 +452,37 @@ if ifc_files:
                 if json_bad:
                     errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
     except ImportError:
-        n_lines = txt_head.count("\n")
-        if os.path.getsize(fp) < 12000 or "IFCSITE" not in txt_head.upper() or n_lines < 60:
-            errors.append(f"IFC missing IfcSite or too small/stub without ifcopenshell ({os.path.getsize(fp)} B, {n_lines} lines): {fp}")
-        else:
-            checked.append(f"ifcopenshell not in task env; text IFC check ran ({os.path.getsize(fp)} B)")
+        import re as _re_step
+        for fp_raw in ifc_files:
+            if os.path.getsize(fp_raw) == 0:
+                continue
+            raw_ifc = open(fp_raw, encoding="utf-8", errors="replace").read()
+            n_lines = raw_ifc.count("\n")
+            if os.path.getsize(fp_raw) < 12000 or "IFCSITE" not in raw_ifc.upper() or n_lines < 60:
+                errors.append(f"IFC missing IfcSite or too small/stub without ifcopenshell ({os.path.getsize(fp_raw)} B, {n_lines} lines): {fp_raw}")
+                continue
+            step_defs = set()
+            step_errs = []
+            for ln in raw_ifc.splitlines():
+                m = _re_step.match(r"^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);\s*$", ln.strip())
+                if not m:
+                    continue
+                eid, etype, args = m.group(1), m.group(2), m.group(3)
+                step_defs.add(eid)
+                if "_" in etype:
+                    step_errs.append(f"Invalid STEP entity name with underscore #{eid}={etype} (e.g. use IFCAXIS2PLACEMENT3D)")
+                if etype in ("IFCUNITASSIGNMENT", "IFCRELAGGREGATES", "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELDEFINESBYPROPERTIES", "IFCPROPERTYSET", "IFCPRODUCTDEFINITIONSHAPE", "IFCSHAPEREPRESENTATION", "IFCLOCALPLACEMENT") and "#" not in args:
+                    step_errs.append(f"Missing '#' before entity ID references in #{eid}={etype}({args[:60]})")
+                elif etype == "IFCAXIS2PLACEMENT3D" and "#" not in args:
+                    step_errs.append(f"Missing '#' before point/dir refs in #{eid}={etype}({args[:60]})")
+                elif etype == "IFCPROJECT" and _re_step.search(r",\s*\(\s*\d+\s*\)\s*,\s*\d+\s*$", args):
+                    step_errs.append(f"Missing '#' in IFCPROJECT refs #{eid} ({args[-40:]})")
+                if len(step_errs) >= 5:
+                    break
+            if step_errs:
+                errors.append(f"STEP IFC syntax errors in {fp_raw}: " + " | ".join(step_errs))
+            else:
+                checked.append(f"ifcopenshell not in task env; strict STEP IFC check ran ({os.path.getsize(fp_raw)} B): {fp_raw}")
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
@@ -617,7 +643,7 @@ Strict Rules:
 4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash`. Write a complete working first version of EVERY required file on disk by Turn 12, then refine & verify.
    - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` (via `reportlab`/`weasyprint`/`libreoffice --headless --convert-to pdf` or `pymupdf` PDF writer) / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
    - CLEAN RELATIVE ZIPs & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER clone identical placeholder files or leave empty dicts, empty lists, or `0` fields in JSON deliverables — compute every building/system separately with real engineering data!
-5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
+5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), pass all required non-optional attributes (e.g. `WorldCoordinateSystem=axis3d` on `IfcGeometricRepresentationContext`, non-empty `HasProperties` on `IfcPropertySet`, valid `Units` + `RepresentationContexts` on `IfcProject`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain. If `ifcopenshell` is NOT installed, inspect `example.ifc` and follow exact STEP syntax (`#` before EVERY entity ref like `(#2,#3,#1)`, `IFCAXIS2PLACEMENT3D` with NO underscores, `*` for derived attributes).
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
@@ -1257,7 +1283,8 @@ async def solve(session: taskbridge.Session) -> str:
   summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True, max_turn_tokens=8192)
 
   for _ in range(MAX_FIX_ROUNDS):
-    if not has_time(until(CHECK_SHARE / 2)):
+    t_rem = session.time_left()
+    if t_rem is not None and t_rem < 25:
       break
     # Zero-Token Post-Flight Gate: catch missing deliverables, toy stubs & schema/script/ZIP errors at $0
     post_raw = await ctx.run_probe("POSTFLIGHT", postflight_script)
@@ -1277,15 +1304,20 @@ async def solve(session: taskbridge.Session) -> str:
       if not cite_ok:
         verdict = f"Zero-Token Memo Citation Gate FAILED: {cite_msg}"
     if not verdict:
+      t_rem2 = session.time_left()
+      if t_rem2 is not None and t_rem2 < 45:
+        break
       verify_msgs = [
           {"role": "system", "content": VERIFIER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
           {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Preflight\n```json\n{preflight}\n```\n\n## Post-Flight Checks\n```json\n{post_raw}\n```\n\n## Plan\n{plan}\n\n## Engineer Summary\n{summary}"},
       ]
-      verdict = await run_agent(ctx, verify_msgs, read_tools, until(CHECK_SHARE / 2), MAX_VERIFY_TURNS, max_turn_tokens=2500)
+      stop_ver = min(float(until(CHECK_SHARE / 2)), max(18.0, (t_rem2 - 25.0) if t_rem2 is not None else 90.0))
+      verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=2500)
 
     await session.log(f"VERIFIER:\n{verdict[:1000]}")
     cleaned_verdict = verdict.strip("*_. \r\n\t").upper()
-    if cleaned_verdict == "PASS" or not has_time(WRAP_UP_SEC):
+    t_rem3 = session.time_left()
+    if cleaned_verdict == "PASS" or (t_rem3 is not None and t_rem3 < 20):
       break
     fix_msg = verdict or "Required deliverable or written engineering summary was empty. Create the complete deliverable file now and write your cited summary."
     compact_history(work_msgs, keep_recent=4)
@@ -1296,7 +1328,8 @@ async def solve(session: taskbridge.Session) -> str:
             "CRITICAL: Do NOT waste turns reading individual pages again! Immediately write/update `/tmp/build_solution.py` via `write_file` and run `python3 /tmp/build_solution.py` via `bash` to produce EVERY missing/fixed deliverable file on disk now, verify it, and reply concisely."
         ),
     })
-    summary = await run_agent(ctx, work_msgs, work_tools, WRAP_UP_SEC, MAX_FIX_TURNS, final=True, max_turn_tokens=8192) or summary
+    stop_fix = min(WRAP_UP_SEC, max(12.0, (t_rem3 - 15.0) if t_rem3 is not None else WRAP_UP_SEC))
+    summary = await run_agent(ctx, work_msgs, work_tools, stop_fix, MAX_FIX_TURNS, final=True, max_turn_tokens=8192) or summary
 
   return summary or session.final_message
 
