@@ -507,7 +507,7 @@ if xlsx_files:
     except Exception as exc:
         errors.append(f"Excel audit error: {exc}")
 
-print(json.dumps({"passed": len(errors) == 0, "checked": checked[:20], "errors": errors[:15]}, indent=1))
+print(json.dumps({"passed": len(errors) == 0, "errors": errors[:15], "checked": checked[:8]}, indent=1))
 """
 
 PLANNER = """You are a principal engineering planner in a Linux container with no internet access (bash starts in {workdir}; `task_root` is in Preflight).
@@ -519,7 +519,7 @@ Do NOT browse files one-by-one! If key files are missing from `AUTO PROJECT DIGE
 
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
 Strict Rules:
-1. ZERO WASTED FILE TURNS, ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read untouched subfolders in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs). NEVER pipe long PDF/schedule dumps through `| head` (you silently cut off critical later pages and bottom table rows!). For multi-page plan/drawing PDFs, ALWAYS list all pages `[1..N]`, read EVERY relevant sheet PLUS continuation pages (`sheet+1..`), notes, structure schedules, and detail callouts (`path.pdf#p13-19` works in `read_file`), and render complex vector/diagram pages to `.png` at `180-220 DPI` and call `read_image` to inspect them visually!
+1. ZERO WASTED FILE TURNS, ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run repeated single-page `doc[i]` or single-file `read_file` turns! Read untouched subfolders in 1 `batch_read` or 1 compound bash script. For ANY multi-page PDF (drawings/schedules/specs), extract ALL pages (`for i, p in enumerate(doc): ...`) in ONE single Python pass (writing full text to `/tmp/pdf_dump.txt` and searching/printing every matching sheet, continuation page, General Notes, and Structure/Detail Schedule — never skipping pages via `| head` or partial page lists!). Render dense vector/diagram sheets at `180-220 DPI` only when needed and inspect with `read_image`.
 2. GROUND TRUTH, AS-BUILT SUPREMACY & DEEP RECONCILIATION: Extract every dimension, invert/elevation, load, depth/size threshold surcharge, note, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings! If an audit or check initially appears to say "0 changes / everything matches", STOP and assume you missed a sheet continuation, structure schedule, note, surcharge item, or omitted element — re-check all plan pages, notes, and schedules systematically!
 3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash` so any schema/KeyError can be patched cleanly in 1 turn. Write a complete working first version of the deliverable (`output/submission.zip`, `submission/model.ifc`, `output/model.ifc`, `solution.py`, etc.) by Turn 12, then refine & verify.
@@ -1109,12 +1109,12 @@ async def run_agent(
         parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
       ctx.pending_images.clear()
       messages.append({"role": "user", "content": parts})
-    compact_history(messages, keep_recent=4)
+    compact_history(messages, keep_recent=6)
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
-      if final and turns in (12, 24, 34):
-        note += f" [MILESTONE Turn {turns}: write and verify EVERY required deliverable file on disk NOW (never just describe it in prose)!]"
+      if final and turns in (12, 22, 30, 36):
+        note += f" [MILESTONE Turn {turns}: STOP single-page PDF browsing — write and run /tmp/build_solution.py to generate EVERY required deliverable file on disk NOW!]"
       if isinstance(messages[-1]["content"], list):
         messages[-1]["content"].append({"type": "text", "text": note})
       else:
@@ -1189,12 +1189,12 @@ async def solve(session: taskbridge.Session) -> str:
     if cleaned_verdict == "PASS" or not has_time(WRAP_UP_SEC):
       break
     fix_msg = verdict or "Required deliverable or written engineering summary was empty. Create the complete deliverable file now and write your cited summary."
-    compact_history(work_msgs, keep_recent=2)
+    compact_history(work_msgs, keep_recent=4)
     work_msgs.append({
         "role": "user",
         "content": (
             f"Verification caught these exact errors:\n{fix_msg}\n\n"
-            "Fix every error concisely in 1-2 Python scripts, verify again, and reply with your updated summary."
+            "CRITICAL: Do NOT waste turns reading individual pages again! Immediately write/update `/tmp/build_solution.py` via `write_file` and run `python3 /tmp/build_solution.py` via `bash` to produce EVERY missing/fixed deliverable file on disk now, verify it, and reply concisely."
         ),
     })
     summary = await run_agent(ctx, work_msgs, work_tools, WRAP_UP_SEC, MAX_FIX_TURNS, final=True, max_turn_tokens=8192) or summary
