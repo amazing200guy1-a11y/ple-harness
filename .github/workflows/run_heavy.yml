@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Which tasks to run (start with probe-one first)"
+        description: "Which tasks to run (each task gets its own clean 60GB VM)"
         required: true
-        default: "probe-one"
+        default: "batch-civil"
         type: choice
         options:
-          - probe-one
           - batch-civil
           - batch-electrical
           - batch-fire-and-geo
+          - probe-one
       agent_model:
         description: "Agent model (NVIDIA NIM avoids Gemini daily limits; Gemini still judges rubrics)"
         required: true
@@ -21,11 +21,47 @@ on:
         options:
           - nvidia-nemotron
           - gemini-flash-lite
+      single_task:
+        description: "Optional single task ID (overrides mode if non-empty)"
+        required: false
+        default: ""
+        type: string
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tasks: ${{ steps.pick.outputs.tasks }}
+    steps:
+      - id: pick
+        run: |
+          if [ -n "${{ inputs.single_task }}" ]; then
+            echo "tasks=[\"${{ inputs.single_task }}\"]" >> "$GITHUB_OUTPUT"
+          else
+            case "${{ inputs.mode }}" in
+              probe-one)
+                echo 'tasks=["engineers-estimate-check"]' >> "$GITHUB_OUTPUT"
+                ;;
+              batch-civil)
+                echo 'tasks=["footing-settlement-verification","fill-compaction-acceptance","shoring-design-verification","emergency-spillway-check"]' >> "$GITHUB_OUTPUT"
+                ;;
+              batch-electrical)
+                echo 'tasks=["solar-supplemental-review","solar-witness-test-package","pre-application-capacity-response","permission-to-operate-memo","backfeed-energization-reply"]' >> "$GITHUB_OUTPUT"
+                ;;
+              batch-fire-and-geo)
+                echo 'tasks=["fire-solve-convergence","les-mesh-resolution"]' >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+          fi
+
   eval-heavy:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.plan.outputs.tasks) }}
     steps:
       - name: Free GitHub Runner Disk Space (~65+ GB)
         uses: jlumbroso/free-disk-space@main
@@ -45,9 +81,7 @@ jobs:
           sudo apt-get autoremove -y 2>/dev/null || true
           sudo rm -rf /snap /var/lib/snapd /var/cache/snapd /usr/lib/llvm* /usr/share/clang* /usr/share/powershell* /usr/lib/postgresql* /usr/share/mysql* /usr/share/texlive* /usr/local/share/powershell /var/log/journal/* /opt/az /opt/microsoft /opt/google /opt/pipx* /usr/local/share/chromium /usr/local/lib/node_modules /usr/local/go /usr/local/julia* /usr/share/swift /usr/share/miniconda /usr/lib/firefox /usr/lib/jvm /usr/share/doc/* /usr/share/man/* /usr/share/icons/* /var/cache/apt/archives/* ~/.rustup ~/.cargo 2>/dev/null || true
           docker system prune -af >/dev/null 2>&1 || true
-          df -h
-          du -xh -d 2 /usr /var /opt 2>/dev/null | sort -h | tail -n 15 || true
-          free -h
+          df -h /
 
       - name: Checkout Harness
         uses: actions/checkout@v4
@@ -77,16 +111,16 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           if [ -z "${GEMINI_API_KEY:-}" ]; then
-            echo "ERROR: Add GEMINI_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions (needed for rubric judge)!"
+            echo "ERROR: Add GEMINI_API_KEY in GitHub Repo Settings -> Secrets and variables -> Actions!"
             exit 1
           fi
           if [ -z "${HF_TOKEN:-}" ]; then
-            echo "ERROR: Add HF_TOKEN in GitHub Repo Settings -> Secrets and variables -> Actions (needed for gated HuggingFace dev tasks)!"
+            echo "ERROR: Add HF_TOKEN in GitHub Repo Settings -> Secrets and variables -> Actions!"
             exit 1
           fi
           AGENT_CHOICE="${{ inputs.agent_model }}"
           if [ "$AGENT_CHOICE" = "nvidia-nemotron" ] && [ -z "${MODEL_API_KEY:-}" ]; then
-            echo "ERROR: Add MODEL_API_KEY (your NVIDIA NIM key) in GitHub Secrets, or select gemini-flash-lite!"
+            echo "ERROR: Add MODEL_API_KEY in GitHub Secrets, or select gemini-flash-lite!"
             exit 1
           fi
           rm -rf /tmp/h && cp -r "$GITHUB_WORKSPACE" /tmp/h
@@ -138,48 +172,27 @@ jobs:
           sleep 1
           git clone /tmp/h /tmp/test_clone && rm -rf /tmp/test_clone
 
-      - name: Run Selected Heavy Task Batch (1-by-1 with Prune)
+      - name: Run Single Heavy Task on Clean 60GB Runner
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           cd /tmp/ple
-          case "${{ inputs.mode }}" in
-            probe-one)
-              TASKS="engineers-estimate-check"
-              ;;
-            batch-civil)
-              TASKS="footing-settlement-verification fill-compaction-acceptance shoring-design-verification emergency-spillway-check"
-              ;;
-            batch-electrical)
-              TASKS="solar-supplemental-review solar-witness-test-package pre-application-capacity-response permission-to-operate-memo backfeed-energization-reply"
-              ;;
-            batch-fire-and-geo)
-              TASKS="fire-solve-convergence les-mesh-resolution"
-              ;;
-          esac
-          for TID in $TASKS; do
-            echo "=== STARTING $TID ==="
-            df -h /
-            if uv run python eval/run.py /tmp/h --env-file local.env --tasks "$TID"; then
-              echo "=== FINISHED $TID OK ==="
-            else
-              echo "WARN: $TID exited non-zero"
-              ls -la /home/runner/.cache/plebench/first-principles-ple/ 2>/dev/null || true
-              tail -n 50 /home/runner/.cache/plebench/first-principles-ple/*.log /home/runner/.cache/plebench/first-principles-ple/*/*.log 2>/dev/null || true
-            fi
-            ls -la "/tmp/h/artifacts/$TID" 2>/dev/null || echo "NO ARTIFACT DIR FOR $TID"
-            docker rm -f $(docker ps -aq) 2>/dev/null || true
-            docker system prune -af >/dev/null 2>&1 || true
-            docker builder prune -af >/dev/null 2>&1 || true
-            rm -rf ~/.cache/plebench/tasks/* 2>/dev/null || true
-          done
+          TID="${{ matrix.task }}"
+          echo "=== STARTING $TID ==="
+          df -h /
+          uv run python eval/run.py /tmp/h --env-file local.env --tasks "$TID"
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          docker system prune -af >/dev/null 2>&1 || true
+          docker builder prune -af >/dev/null 2>&1 || true
+          rm -rf ~/.cache/plebench/tasks/* ~/.cache/huggingface 2>/dev/null || true
+          ls -la "/tmp/h/artifacts/$TID" 2>/dev/null || echo "NO ARTIFACT DIR FOR $TID"
 
-      - name: Upload Produced Artifacts & Run Logs
+      - name: Upload Task Artifact & Logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ple-heavy-${{ inputs.mode }}-${{ github.run_number }}
+          name: ple-heavy-${{ matrix.task }}-${{ github.run_number }}
           path: |
-            /tmp/h/artifacts/
+            /tmp/h/artifacts/${{ matrix.task }}/
             /tmp/ple/runs/
           retention-days: 14
