@@ -183,12 +183,14 @@ def audit_memo_citations(text: str) -> tuple[bool, str]:
 def extract_expected_deliverables(instruction: str) -> list[str]:
     """Zero-token extraction of explicit output deliverable filenames/paths from task instruction."""
     hits: list[str] = []
+    exts = r"(?:zip|ifc|py|xlsx|xlsm|docx|pdf|csv|json|md|txt)"
     for pat in (
-        r"(?:output|submission)/[A-Za-z0-9_.\-/]+\.(?:zip|ifc|py|xlsx|csv|json|md|txt|pdf)",
-        r"`([A-Za-z0-9_.\-/]*(?:submission\.zip|model\.ifc|solution\.py))`",
+        rf"(?:output|submission)/[A-Za-z0-9_.\-/]+\.{exts}",
+        rf"(?:saved?\s+(?:to|as|at|in)|write\s+to|export\s+to|deliverable[:\s]+)\s*[`\"']?([A-Za-z0-9_.\-/]+\.{exts})[`\"']?",
+        r"`([A-Za-z0-9_.\-/]*(?:submission\.zip|model\.ifc|solution\.py|[A-Za-z0-9_.\-/]+\.(?:docx|pdf|xlsx)))`",
     ):
-        for m in re.finditer(pat, instruction or ""):
-            val = (m.group(1) if m.lastindex else m.group(0)).strip("` ")
+        for m in re.finditer(pat, instruction or "", flags=re.IGNORECASE):
+            val = (m.group(1) if m.lastindex else m.group(0)).strip("`\"' .,;:")
             if val and val not in hits:
                 hits.append(val)
     return hits[:10]

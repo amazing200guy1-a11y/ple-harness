@@ -76,7 +76,7 @@ CHECK_SHARE = 0.22
 MIN_STEP_SEC = 120
 MAX_FIX_ROUNDS = 2
 MAX_PLAN_TURNS = 3
-MAX_WORK_TURNS = 30
+MAX_WORK_TURNS = 45
 MAX_FIX_TURNS = 12
 MAX_VERIFY_TURNS = 3
 
@@ -273,7 +273,8 @@ EXPECTED_DELIVERABLES = __EXPECTED_DELIVERABLES__
 errors = []
 checked = []
 
-search_roots = list(dict.fromkeys([os.getcwd(), "/app/files", "/filesystem"]))
+search_roots = list(dict.fromkeys([os.getcwd(), "/app/files", "/filesystem", "/app/output"]))
+all_files_on_disk = []
 output_files = []
 created_deliverables = []
 for r in search_roots:
@@ -285,6 +286,7 @@ for r in search_roots:
             if fn in (".keep", ".DS_Store"):
                 continue
             fp = os.path.join(dp, fn)
+            all_files_on_disk.append(fp)
             if any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
                 output_files.append(fp)
             if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip"):
@@ -295,13 +297,25 @@ if EXPECTED_DELIVERABLES:
     for req in EXPECTED_DELIVERABLES:
         bn = os.path.basename(req)
         hits = [
-            fp for fp in set(output_files + created_deliverables)
-            if (fp.endswith(req) or os.path.basename(fp) == bn) and os.path.exists(fp) and os.path.getsize(fp) > 0
+            fp for fp in set(output_files + created_deliverables + all_files_on_disk)
+            if (fp.endswith(req) or os.path.basename(fp) == bn) and os.path.exists(fp) and os.path.getsize(fp) > 50
         ]
         if not hits:
             errors.append(f"REQUIRED DELIVERABLE MISSING or EMPTY: {req}")
         else:
-            checked.append(f"Deliverable present ({os.path.getsize(hits[0])} bytes): {hits[0]}")
+            fp_hit = hits[0]
+            checked.append(f"Deliverable present ({os.path.getsize(fp_hit)} bytes): {fp_hit}")
+            if fp_hit.lower().endswith(".docx"):
+                try:
+                    import docx
+                    d_obj = docx.Document(fp_hit)
+                    txt_len = sum(len(p.text.strip()) for p in d_obj.paragraphs) + sum(len(c.text.strip()) for t in d_obj.tables for r in t.rows for c in r.cells)
+                    if txt_len < 120:
+                        errors.append(f"DOCX deliverable looks empty/stub ({txt_len} chars): {fp_hit}")
+                    else:
+                        checked.append(f"DOCX valid ({len(d_obj.paragraphs)} paras, {len(d_obj.tables)} tables, {txt_len} chars): {fp_hit}")
+                except Exception as dex:
+                    errors.append(f"Corrupt DOCX {fp_hit}: {dex}")
 
 # 0. Auto-mirror /filesystem/<task>/output/* <-> /filesystem/filesystem/<task>/output/* (Dual-Path Cliff Fix)
 import shutil
@@ -1094,8 +1108,8 @@ async def run_agent(
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
-      if final and turns == 10:
-        note += " [MILESTONE: Turn 10 reached — write and verify a complete first deliverable on disk NOW before any extra exploration.]"
+      if final and turns in (12, 24, 34):
+        note += f" [MILESTONE Turn {turns}: write and verify EVERY required deliverable file on disk NOW (never just describe it in prose)!]"
       if isinstance(messages[-1]["content"], list):
         messages[-1]["content"].append({"type": "text", "text": note})
       else:
