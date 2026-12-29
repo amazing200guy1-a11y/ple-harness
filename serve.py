@@ -38,6 +38,7 @@ import mimetypes
 import os
 import posixpath
 import re
+import shlex
 import sys
 import time
 from typing import Any
@@ -54,8 +55,8 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is up for this step. Stop and reply with your final answer.",
 }
-RESULT_CHARS = 10_000
-COMPACT_KEEP_CHARS = 650
+RESULT_CHARS = 16_000
+COMPACT_KEEP_CHARS = 800
 MAX_NUDGES = 3
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 _IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
@@ -518,21 +519,21 @@ Do NOT browse files one-by-one! If key files are missing from `AUTO PROJECT DIGE
 
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
 Strict Rules:
-1. ZERO WASTED FILE TURNS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read any untouched subfolder in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs at once), and inspect PNG/JPG drawings via `read_image`.
-2. GROUND TRUTH & AS-BUILT SUPREMACY ONLY: Extract every dimension, load, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings!
+1. ZERO WASTED FILE TURNS, ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run 10 separate `read_file` calls! Read untouched subfolders in 1 `batch_read` (or 1 compound bash Python script reading all remaining specs/schedules/CSVs). NEVER pipe long PDF/schedule dumps through `| head` (you silently cut off critical later pages and bottom table rows!). For multi-page plan/drawing PDFs, ALWAYS list all pages `[1..N]`, read EVERY relevant sheet PLUS continuation pages (`sheet+1..`), notes, structure schedules, and detail callouts (`path.pdf#p13-19` works in `read_file`), and render complex vector/diagram pages to `.png` at `180-220 DPI` and call `read_image` to inspect them visually!
+2. GROUND TRUTH, AS-BUILT SUPREMACY & DEEP RECONCILIATION: Extract every dimension, invert/elevation, load, depth/size threshold surcharge, note, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings! If an audit or check initially appears to say "0 changes / everything matches", STOP and assume you missed a sheet continuation, structure schedule, note, surcharge item, or omitted element — re-check all plan pages, notes, and schedules systematically!
 3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER & EARLY MILESTONE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash` so any schema/KeyError can be patched cleanly in 1 turn. Write a complete working first version of the deliverable (`output/submission.zip`, `submission/model.ifc`, `output/model.ifc`, `solution.py`, etc.) by Turn 12, then refine & verify.
 5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain.
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
-Run AT MOST 1–2 compound read-only Python checks via `bash` to verify:
+Run AT MOST 2–3 compound read-only Python checks via `bash` (plus `read_image` on rendered drawing pages if needed) to verify:
 1. Exact deliverable paths exist and match EVERY schema, layer, key format (e.g. DXF `PLANT`/`CELL` text keys & numeric values, CSV column names, Excel sheet names) required in `Task` and `templates/`.
-2. As-built IFC/scan geometry, governing revision parameters, Z-datum, units, and ALL rows/consumers match the governing project files (not superseded drawings).
+2. Check ALL source pages (including continuation pages, structure schedules, and general notes of PDF plan sets — NEVER rubber-stamp a worker claiming "no changes required" without re-checking every referenced sheet and schedule item!). Verify as-built IFC/scan geometry, governing revision parameters, Z-datum, units, omitted/flagged items, and depth/threshold surcharges match the governing project files.
 3. If `constraint_register` is required, verify rows quote valid document clauses & numeric values covering ALL project subfolders with high coverage & precision >= 0.60.
-4. Key mathematical quantities, equilibrium/cost bounds, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
-If EVERY check passes cleanly, reply with the single word PASS and nothing else.
-Otherwise reply with a numbered list of concrete defects (missing keys like DXF `PLANT ...`, paths, mismatched values, missing constraint families, clashes, or formula errors).{mcp}"""
+4. Key mathematical quantities, equilibrium/cost bounds, subtotals/totals, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
+If EVERY check passes cleanly against the source documents, reply with the single word PASS and nothing else.
+Otherwise reply with a numbered list of concrete defects (missed items, omitted sheets/schedules, mismatched values, missing keys like DXF `PLANT ...`, paths, missing constraint families, clashes, or formula errors).{mcp}"""
 
 
 def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
@@ -716,68 +717,71 @@ class HarnessContext:
         return clip(out)
       if name == "batch_read":
         rpath = self.resolve_path(args["dir_path"])
-        cmd = (
-            "python3 -c "
-            + json.dumps(
-                f"import sys; sys.path.append('/tmp'); import ep_formulas as ep; "
-                f"print(ep.batch_read_project({rpath!r}, max_chars={RESULT_CHARS}))"
-            )
+        py_src = (
+            f"import sys; sys.path.append('/tmp'); import ep_formulas as ep; "
+            f"print(ep.batch_read_project({rpath!r}, max_chars={RESULT_CHARS}))"
         )
+        cmd = "python3 -c " + shlex.quote(py_src)
         r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
         return clip(r.get("output", "") or f"No readable docs in {rpath}")
       if name == "read_file":
-        rpath = self.resolve_path(args["path"])
+        raw_arg = args["path"]
+        page_slice = ""
+        if "#p" in raw_arg:
+          raw_path, page_slice = raw_arg.split("#p", 1)
+        else:
+          raw_path = raw_arg
+        rpath = self.resolve_path(raw_path)
         if rpath.startswith(self.task_root or self.session.workdir) and self.task_root != self.session.workdir:
-          fallback = posixpath.normpath(posixpath.join(self.session.workdir, args["path"]))
+          fallback = posixpath.normpath(posixpath.join(self.session.workdir, raw_path))
         else:
           fallback = None
         low = rpath.lower()
         if low.endswith(".pdf"):
-          cmd = (
-              "python3 -c "
-              + json.dumps(
-                  "fp=" + repr(rpath) + "\n"
-                  "try:\n"
-                  " import pymupdf; doc=pymupdf.open(fp); "
-                  "print('\\n'.join(f'=== Page {i+1} ===\\n'+p.get_text() for i,p in enumerate(doc[:12])))\n"
-                  "except ImportError:\n"
-                  " import pypdf; rd=pypdf.PdfReader(fp); "
-                  "print('\\n'.join(f'=== Page {i+1} ===\\n'+(rd.pages[i].extract_text() or '') for i in range(min(12, len(rd.pages)))))"
-              )
+          py_src = (
+              f"fp={rpath!r}; ps={page_slice!r}\n"
+              "import re\n"
+              "try:\n"
+              " import pymupdf; doc=pymupdf.open(fp); n=len(doc)\n"
+              " gett=lambda i: doc[i].get_text()\n"
+              "except ImportError:\n"
+              " import pypdf; rd=pypdf.PdfReader(fp); n=len(rd.pages)\n"
+              " gett=lambda i: (rd.pages[i].extract_text() or '')\n"
+              "idx_lines=[f'P{i+1}({len(gett(i))}ch): '+' '.join(gett(i).split())[:90] for i in range(n)]\n"
+              "print('=== PDF INDEX ('+str(n)+' pages; append #pStart-End to slice) ===')\n"
+              "print('\\n'.join(idx_lines))\n"
+              "m=re.match(r'^(\\d+)(?:-(\\d+))?$', ps.strip())\n"
+              "a,b=(max(1,int(m.group(1))),min(n,int(m.group(2) or m.group(1)))) if m else (1,n)\n"
+              "print('\\n'.join(f'=== Page {i} ===\\n'+gett(i-1) for i in range(a,b+1)))\n"
           )
+          cmd = "python3 -c " + shlex.quote(py_src)
           r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty PDF")
         if low.endswith(".docx"):
-          cmd = (
-              "python3 -c "
-              + json.dumps(
-                  "import docx; d=docx.Document(" + repr(rpath) + "); "
-                  "print('\\n'.join(p.text for p in d.paragraphs if p.text.strip())); "
-                  "print('\\n'.join(' | '.join(c.text.strip() for c in row.cells) for t in d.tables for row in t.rows))"
-              )
+          py_src = (
+              f"import docx; d=docx.Document({rpath!r}); "
+              "print('\\n'.join(p.text for p in d.paragraphs if p.text.strip())); "
+              "print('\\n'.join(' | '.join(c.text.strip() for c in row.cells) for t in d.tables for row in t.rows))"
           )
+          cmd = "python3 -c " + shlex.quote(py_src)
           r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty DOCX")
         if low.endswith((".xlsx", ".xlsm")):
-          cmd = (
-              "python3 -c "
-              + json.dumps(
-                  "import openpyxl; wb=openpyxl.load_workbook(" + repr(rpath) + ", read_only=True, data_only=True); "
-                  "print('\\n'.join(f'[{sn}] '+str(list(row)) for sn in wb.sheetnames[:8] for row in list(wb[sn].iter_rows(values_only=True))[:40] if any(row)))"
-              )
+          py_src = (
+              f"import openpyxl; wb=openpyxl.load_workbook({rpath!r}, read_only=True, data_only=True); "
+              "print('\\n'.join(f'[{sn}] '+str(list(row)) for sn in wb.sheetnames[:12] for row in list(wb[sn].iter_rows(values_only=True))[:60] if any(row)))"
           )
+          cmd = "python3 -c " + shlex.quote(py_src)
           r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty XLSX")
         if low.endswith(".dxf"):
-          cmd = (
-              "python3 -c "
-              + json.dumps(
-                  "import ezdxf; d=ezdxf.readfile(" + repr(rpath) + "); m=d.modelspace(); "
-                  "print('LAYERS:', [l.dxf.name for l in d.layers]); "
-                  "print('BLOCKS:', list({e.dxf.name for e in m.query('INSERT')})); "
-                  "print('TEXTS:', [(e.dxf.layer, (getattr(e.dxf,'text','') or getattr(e,'text','') or '')[:100]) for e in list(m.query('TEXT MTEXT'))[:80]])"
-              )
+          py_src = (
+              f"import ezdxf; d=ezdxf.readfile({rpath!r}); m=d.modelspace(); "
+              "print('LAYERS:', [l.dxf.name for l in d.layers]); "
+              "print('BLOCKS:', list({e.dxf.name for e in m.query('INSERT')})); "
+              "print('TEXTS:', [(e.dxf.layer, (getattr(e.dxf,'text','') or getattr(e,'text','') or '')[:100]) for e in list(m.query('TEXT MTEXT'))[:80]])"
           )
+          cmd = "python3 -c " + shlex.quote(py_src)
           r = await self.session.exec(self.bash_cmd(cmd), timeout_sec=60)
           return clip(r.get("output", "") or "Empty DXF")
         if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
@@ -806,10 +810,11 @@ class HarnessContext:
         mime = mime if mime and mime.startswith("image/") else "image/png"
         b64 = base64.b64encode(data).decode("ascii")
         self.pending_images.append((args["path"], mime, b64))
-        ocr_cmd = "python3 -c " + json.dumps(
-            "import subprocess, shutil; p=" + repr(rpath) + "\n"
-            "if shutil.which('tesseract'): print(subprocess.check_output(['tesseract', p, 'stdout'], stderr=subprocess.DEVNULL, text=True)[:3500])\n"
+        ocr_py = (
+            f"import subprocess, shutil; p={rpath!r}\n"
+            "if shutil.which('tesseract'): print(subprocess.check_output(['tesseract', p, 'stdout'], stderr=subprocess.DEVNULL, text=True)[:5000])\n"
         )
+        ocr_cmd = "python3 -c " + shlex.quote(ocr_py)
         ocr_r = await self.session.exec(self.bash_cmd(ocr_cmd), timeout_sec=30)
         ocr_txt = (ocr_r.get("output") or "").strip()
         extra = f"\n[OCR text]:\n{ocr_txt}" if ocr_txt else ""
