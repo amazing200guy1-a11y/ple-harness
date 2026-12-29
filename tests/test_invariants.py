@@ -198,6 +198,21 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertTrue(inv.is_stub_json_payload({"rigs_mobilised": 0, "pads": {}, "pads_improved": []}))
         self.assertFalse(inv.is_stub_json_payload({"rigs_mobilised": 2, "pads": {"P1": "SPREAD"}}))
 
+    def test_invariant_12_serve_prompt_templates_and_embedded_scripts(self):
+        import ast, pathlib, re
+        src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
+        ast.parse(src)
+        for nm in ("PLANNER", "WORKER", "VERIFIER"):
+            m = re.search(rf'{nm} = """(.*?)"""', src, re.S)
+            self.assertIsNotNone(m, f"Missing {nm}")
+            rendered = m.group(1).format(workdir="/app", mcp="")
+            self.assertTrue(len(rendered) > 100)
+        for sc, rep in (("PREFLIGHT_PY", None), ("POSTFLIGHT_PY", "[]")):
+            m = re.search(rf'{sc} = r"""(.*?)"""', src, re.S)
+            self.assertIsNotNone(m, f"Missing {sc}")
+            code = m.group(1).replace("__EXPECTED_DELIVERABLES__", rep) if rep else m.group(1)
+            ast.parse(code)
+
 
 if __name__ == "__main__":
     unittest.main()
