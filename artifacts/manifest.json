@@ -39,18 +39,16 @@
       "skipped": []
     },
     "wind-diaphragm-shear": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261227-150854",
-      "trial": "wind-diaphragm-shear__wW6KQcA",
-      "ended": "ok",
-      "reward": 0.0,
-      "tree": "5a616e89cdbdb259530e98c9d487af996a32293d15f75ec15b1e91fbe8df7527",
-      "files": {
-        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "72cb0654c8c633528489ee0aaec343a2472483bb"
+      "id": "wind-diaphragm-shear",
+      "score": 0.003175,
+      "measured": true,
+      "seconds": 2210,
+      "tokens": {
+        "input": 2179257,
+        "cache": 1400528,
+        "output": 90131
       },
-      "final_message": "2d35b0c5660ac7c01c762eefd1a20fc1f8986781",
-      "deleted": [],
-      "skipped": []
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     },
     "fire-test-validation-memo": {
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
@@ -361,5 +359,6 @@
       },
       "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     }
-  }
+  },
+  "score": 0.0613
 }

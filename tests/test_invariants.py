@@ -283,7 +283,21 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertIn("_audit_doc_text(txt_body", m.group(1))
         self.assertIn("HARD STOP (Turn >= 22", src)
         self.assertIn("mcp_calls_count == 0", src)
-        self.assertIn("NO DOUBLE-TRANSLATION", src)
+        self.assertIn("NO H/2 EXTRUSION OR SYNTAX BUGS", src)
+
+    def test_invariant_16_postflight_ifc_z_excel_and_guide_spec_guards(self):
+        import ast, pathlib, re
+        src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
+        m = re.search(r'POSTFLIGHT_PY = r"""(.*?)"""', src, re.S)
+        self.assertIsNotNone(m)
+        pf = m.group(1)
+        ast.parse(pf.replace("__EXPECTED_DELIVERABLES__", "[]"))
+        self.assertIn("IFC H/2 extrusion Z-offset bug", pf)
+        self.assertIn("WaterBalance unit bug", pf)
+        self.assertIn("Excel column-shift mismatch", pf)
+        self.assertIn("Missing template JSON key", pf)
+        self.assertIn("Spec DOCX written from scratch", pf)
+        self.assertIn("have total_pier_lf == 0", pf)
 
 
 if __name__ == "__main__":

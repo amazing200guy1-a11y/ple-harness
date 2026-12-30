@@ -483,23 +483,40 @@ if ifc_files:
                 errors.append(f"IFC schema violations ({len(stmts)}) in {fp}: " + " | ".join(msgs))
             else:
                 prods = m.by_type("IfcProduct")
+                for prj in m.by_type("IfcProject"):
+                    if not getattr(prj, "RepresentationContexts", None):
+                        errors.append(f"IfcProject missing RepresentationContexts in {fp}")
                 checked.append(f"ifcopenshell.validate PASS ({len(prods)} IfcProducts): {fp}")
                 try:
-                    import ifcopenshell.geom
+                    import ifcopenshell.geom, numpy as _np_ifc
                     gset = ifcopenshell.geom.settings()
+                    gset.set(gset.USE_WORLD_COORDS, True)
                     geom_bad, geom_ok = [], 0
+                    z_offset_bugs = []
                     for pr in prods:
                         if getattr(pr, "Representation", None):
                             try:
-                                ifcopenshell.geom.create_shape(gset, pr)
+                                shp = ifcopenshell.geom.create_shape(gset, pr)
                                 geom_ok += 1
+                                if pr.is_a() in ("IfcFurniture", "IfcColumn") and len(z_offset_bugs) < 4:
+                                    vs = _np_ifc.array(shp.geometry.verts, dtype=float).reshape(-1, 3)
+                                    if len(vs):
+                                        z0, z1 = float(vs[:, 2].min()), float(vs[:, 2].max())
+                                        zh = z1 - z0
+                                        if zh > 0.5 and z0 > 0.35 and abs(z0 - 0.5 * zh) < 0.08:
+                                            z_offset_bugs.append(f"{getattr(pr,'Name',pr.is_a())}[z={z0:.2f}..{z1:.2f}m]")
                             except Exception as gex:
                                 if len(geom_bad) < 5:
                                     geom_bad.append(f"{getattr(pr,'Name',pr.is_a())}:{str(gex)[:90]}")
                     if geom_bad:
                         errors.append(f"IFC geometry/tessellation FAILED ({len(geom_bad)}+ products in {fp}): " + " | ".join(geom_bad))
+                    elif z_offset_bugs:
+                        errors.append(
+                            f"IFC H/2 extrusion Z-offset bug in {fp} ({', '.join(z_offset_bugs)}): "
+                            "ExtrudedAreaSolid extrudes [0, +H] from ObjectPlacement Z — set ObjectPlacement Z=0 (bottom) so racks/columns sit on floor!"
+                        )
                     elif geom_ok:
-                        checked.append(f"ifcopenshell.geom tessellation PASS ({geom_ok} shapes): {fp}")
+                        checked.append(f"ifcopenshell.geom tessellation & Z-datum PASS ({geom_ok} shapes): {fp}")
                 except Exception:
                     pass
                 # Validate JSON payloads embedded in IFC properties/descriptions
@@ -564,6 +581,30 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                 errors.append(f"Empty/zeroed stub JSON in ZIP: {zn} — populate real computed engineering objects!")
                             elif not jobj:
                                 errors.append(f"Empty JSON in ZIP: {zn}")
+                            else:
+                                if isinstance(jobj, dict) and "pads" in jobj and "pads_improved" in jobj and isinstance(jobj["pads"], dict):
+                                    zero_lf = [pk for pk, pv in jobj["pads"].items() if isinstance(pv, dict) and pv.get("total_pier_lf", 1) == 0]
+                                    if zero_lf:
+                                        errors.append(f"Improved pad(s) in {zn} have total_pier_lf == 0 ({zero_lf[:4]}) — compute real pier count * pier depth!")
+                                for root_cand in search_roots:
+                                    tpl_json = os.path.join(root_cand, "templates", os.path.basename(zn))
+                                    if os.path.isfile(tpl_json):
+                                        try:
+                                            tobj = json.load(open(tpl_json, encoding="utf-8", errors="replace"))
+                                            def _chk_tpl(tpl_node, act_node, pth=""):
+                                                if isinstance(tpl_node, dict) and isinstance(act_node, dict):
+                                                    for tk, tv in tpl_node.items():
+                                                        if tk.startswith("<"):
+                                                            if isinstance(tv, dict) and act_node:
+                                                                _chk_tpl(tv, next(iter(act_node.values())), f"{pth}.{tk}")
+                                                        elif tk not in act_node:
+                                                            errors.append(f"Missing template JSON key {pth}.{tk} in {zn}")
+                                                        elif isinstance(tv, dict):
+                                                            _chk_tpl(tv, act_node[tk], f"{pth}.{tk}")
+                                            _chk_tpl(tobj, jobj, os.path.basename(zn))
+                                        except Exception:
+                                            pass
+                                        break
                         except Exception as jex:
                             errors.append(f"Invalid JSON in ZIP {zn}: {jex}")
                     elif zlow.endswith(".docx"):
@@ -575,6 +616,12 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                 + [c.text.strip() for t in d_obj.tables for r in t.rows for c in r.cells if c.text.strip()]
                             )
                             _audit_doc_text(txt_body, "ZIP DOCX", zn, errors, checked, min_chars=280)
+                            has_guide_specs = any(
+                                os.path.getsize(p) > 8000 for p in all_files_on_disk
+                                if p.lower().endswith(".docx") and any(g in p.lower() for g in ("guide_spec", "guide_specification"))
+                            )
+                            if has_guide_specs and "specs/" in zlow and zinfo.file_size < 5000:
+                                errors.append(f"Spec DOCX written from scratch ({zinfo.file_size} B < 5000 B): {zn} — MUST copy & edit the guide specification .docx retaining UFGS boilerplate text!")
                         except Exception as dex:
                             errors.append(f"Corrupt DOCX in ZIP {zn} (build cleanly via python-docx): {dex}")
                     elif zlow.endswith(".pdf"):
@@ -627,13 +674,38 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                 errors.append(f"Incomplete constraint_register in ZIP ({max(0, n_rows-1)} rows) — sweep ALL governing documents/subfolders for >=22 distinct verified rows")
                         BAD_CELLS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!")
                         bad_zip_cells = []
+                        col_shifts = []
                         for sn in wb.sheetnames:
-                            for r_idx, row in enumerate(wb[sn].iter_rows(values_only=True), 1):
+                            rows_sn = list(wb[sn].iter_rows(values_only=True))
+                            hdr_cols = 0
+                            if rows_sn:
+                                hdr_row = rows_sn[0]
+                                non_empty_hdr = [i + 1 for i, v in enumerate(hdr_row) if v is not None and str(v).strip() != ""]
+                                if non_empty_hdr and len(non_empty_hdr) >= 4 and max(non_empty_hdr) == len(non_empty_hdr):
+                                    hdr_cols = len(non_empty_hdr)
+                            for r_idx, row in enumerate(rows_sn, 1):
+                                if r_idx >= 2 and hdr_cols >= 4 and ("constraint" in zlow or "register" in sn.lower() or "schedule" in zlow):
+                                    extra_vals = [row[ci] for ci in range(hdr_cols, len(row)) if row[ci] is not None and str(row[ci]).strip() != ""]
+                                    if extra_vals and not col_shifts:
+                                        col_shifts.append(f"{zn}:{sn}!R{r_idx} has {len(row)} cols > {hdr_cols}-col header")
                                 for c_idx, val in enumerate(row, 1):
                                     if isinstance(val, str) and any(val.startswith(b) for b in BAD_CELLS):
                                         bad_zip_cells.append(f"{sn}!R{r_idx}C{c_idx}={val}")
                                         if len(bad_zip_cells) >= 6: break
                                 if len(bad_zip_cells) >= 6: break
+                        if col_shifts:
+                            errors.append(f"Excel column-shift mismatch ({col_shifts[0]}) — align every row cleanly to the header columns!")
+                        if "OffDesign" in wb.sheetnames and "WaterBalance" in wb.sheetnames:
+                            od_rows = list(wb["OffDesign"].iter_rows(values_only=True))
+                            wb_rows = list(wb["WaterBalance"].iter_rows(values_only=True))
+                            if od_rows and len(od_rows) > 5:
+                                oh = [str(c or "").strip() for c in od_rows[0]]
+                                if "Hours" in oh and "Makeup_gpm" in oh:
+                                    hi, mi = oh.index("Hours"), oh.index("Makeup_gpm")
+                                    est_kgal = sum(float(r[hi]) * float(r[mi]) * 60.0 / 1000.0 for r in od_rows[1:] if r[hi] is not None and r[mi] is not None and isinstance(r[hi], (int, float)) and isinstance(r[mi], (int, float)))
+                                    wb_evap = sum(float(r[1]) for r in wb_rows if r and len(r) >= 2 and isinstance(r[0], str) and ("Evaporation" in r[0] or "Blowdown" in r[0]) and isinstance(r[1], (int, float)))
+                                    if est_kgal > 200 and 0 < wb_evap < est_kgal / 8.0:
+                                        errors.append(f"WaterBalance unit bug in {zn}: WaterBalance total ({wb_evap:.1f} kgal) << OffDesign integral ({est_kgal:.1f} kgal) — multiply gpm*60*hours/1000!")
                         if bad_zip_cells:
                             errors.append(f"Excel formula errors in ZIP {zn}: " + ", ".join(bad_zip_cells))
                         else:
@@ -688,11 +760,11 @@ WORKER = """You are an expert licensed engineer executing a task in a Linux cont
 Strict Rules:
 1. ZERO WASTED FILE TURNS, MANDATORY MCP SWEEP & ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. If ANY MCP server tools exist (email/Roundcube, Nextcloud, OpenProject, Wiki, Calendar), call their read/list/search tools in Turns 1–2 BEFORE locking any quantities — RFIs and late addenda often live in MCP! NEVER run repeated single-page `doc[i]` or single-file `read_file` turns! Read untouched subfolders in 1 `batch_read` or 1 compound bash script. For ANY multi-page PDF (drawings/schedules/specs), extract ALL pages (`for i, p in enumerate(doc): ...`) in ONE single Python pass (writing full text to `/tmp/pdf_dump.txt` and searching/printing every matching sheet, continuation page, General Notes, and Structure/Detail Schedule — never skipping pages via `| head` or partial page lists!). Render dense vector/diagram sheets at `180-220 DPI` only when needed and inspect with `read_image`.
 2. GROUND TRUTH, AS-BUILT SUPREMACY & DEEP RECONCILIATION: Extract every dimension, invert/elevation, load, depth/size threshold surcharge, note, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings! If an audit or check initially appears to say "0 changes / everything matches", STOP and assume you missed a sheet continuation, structure schedule, note, surcharge item, or omitted element — re-check all plan pages, notes, and schedules systematically!
-3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
-4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash`. Write a complete working first version of EVERY required file on disk by Turn 12, then refine & verify.
-   - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` (via `reportlab`/`weasyprint`/`libreoffice --headless --convert-to pdf` or `pymupdf` PDF writer) / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
+3. EXACT TEMPLATES, GUIDE SPECS, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact JSON keys, worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). If guide specification `.docx` files exist (e.g. `20_guide_specifications/`), NEVER rewrite specs from scratch — copy and edit the original UFGS `.docx` files keeping their full section numbering and boilerplate structure! NEVER insert extra shifted columns in `constraint_register.xlsx` (row width MUST equal header width!) and sweep EVERY subfolder so EVERY governing clause has a verified row (`30–45` target, `>= 22` min).
+4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER fill schedules/tables with fake constant numbers (`0.25`, `15`, `1000`) or solve 2D/3D packing/routing mentally in prose — immediately save a persistent solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py`. Verify EVERY design demand vs capacity (`capacity >= demand`), unit conversion (`kgal = sum(gpm * 60 * hours) / 1000`), and `IMPROVED` pier quantities (`> 0`).
+   - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
    - CLEAN RELATIVE ZIPs, ZERO PLACEHOLDERS & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER leave `"TBD"`, `"TODO"`, `"placeholder"`, `0`-filled JSON objects, `1-2` row toy CSVs, `<300 B` stub `design_basis.md`/`MOP.md` files, or cloned/identical files across buildings/systems!
-5. VALID IFCs ALWAYS (NO DOUBLE-TRANSLATION): NEVER pass non-zero coordinates to BOTH `ObjectPlacement` AND `ExtrudedAreaSolid.Position` (keep profile/extrusion centered at local `(0,0,0)` when `ObjectPlacement` positions the element, and assert every product stays inside `HALL_W x HALL_D x CLEAR_H`!). Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), pass all required non-optional attributes (e.g. `WorldCoordinateSystem=axis3d` on `IfcGeometricRepresentationContext`, non-empty `HasProperties` on `IfcPropertySet`, valid `Units` + `RepresentationContexts` on `IfcProject`), and run `ifcopenshell.validate.validate(model, json_logger(), express_rules=True)` until `0` errors remain. If `ifcopenshell` is NOT installed, generate VALID 22-character Base64 `IfcGloballyUniqueId` strings (`[0-3][0-9A-Za-z_$]{{21}}` — NEVER `'id_DH_P1'` or `'pset_networks'`), `#` before EVERY entity ref like `(#2,#3,#1)`, `IFCAXIS2PLACEMENT3D` with NO underscores, `*` for derived attributes, and zero dangling `#ID` refs!
+5. VALID IFCs ALWAYS (NO H/2 EXTRUSION OR SYNTAX BUGS): `IfcExtrudedAreaSolid` extrudes `[0, +Depth]` upward from `ObjectPlacement.Z`, so ALWAYS place racks/columns/equipment at bottom `Z = 0.0` (NEVER `Z = H/2`!), keep local `ExtrudedAreaSolid.Position` at `(0,0,0)` (no double-translation), set `RepresentationContexts=[geom_ctx]` on `IfcProject`, use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit`, and fix all `ifcopenshell.validate.validate(model, logger, express_rules=True)` statements (`logger.statements == []` — note `validate()` returns `None`!). If `ifcopenshell` is NOT installed, use a helper `def step(i, typ, *a): return f"#{{i}}={{typ}}({{','.join(a)}});"` (so malformed `#1=IFCTYPE,...;` is impossible!) and valid `[0-3][0-9A-Za-z_$]{{21}}` GlobalIds with zero dangling `#ID` refs!
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
