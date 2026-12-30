@@ -232,3 +232,75 @@ def is_stub_json_payload(payload: Any) -> bool:
     if isinstance(payload, list):
         return len(payload) == 0 or all(is_stub_json_payload(x) for x in payload)
     return False
+
+
+_IFC_GUID_RE = re.compile(r"^[0-3][0-9A-Za-z_$]{21}$")
+_IFC_ROOT_ENTITIES = frozenset({
+    "IFCPROJECT", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSPACE",
+    "IFCPROPERTYSET", "IFCRELAGGREGATES", "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+    "IFCRELDEFINESBYPROPERTIES", "IFCRELASSOCIATESMATERIAL", "IFCCOLUMN", "IFCSLAB",
+    "IFCWALL", "IFCDOOR", "IFCWINDOW", "IFCBEAM", "IFCFURNISHINGELEMENT", "IFCFURNITURE",
+    "IFCFLOWSEGMENT", "IFCFLOWFITTING", "IFCFLOWCONTROLLER", "IFCENERGYCONVERSIONDEVICE",
+    "IFCBUILDINGELEMENTPROXY", "IFCDISTRIBUTIONELEMENT",
+})
+
+
+def validate_ifc_step_text(raw_ifc: str) -> list[str]:
+    """Deterministic pure-Python STEP/IFC4 validator catching fake GlobalIds, syntax bugs & dangling refs."""
+    errs: list[str] = []
+    upper = (raw_ifc or "").upper()
+    if len(raw_ifc or "") < 4000 or "IFCSITE" not in upper or "IFCBUILDING" not in upper:
+        return [f"IFC missing IfcSite/IfcBuilding or too small/stub ({len(raw_ifc or '')} B)"]
+    defs: set[str] = set()
+    parsed: list[tuple[str, str, str]] = []
+    for ln in raw_ifc.splitlines():
+        m = re.match(r"^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);\s*$", ln.strip())
+        if not m:
+            continue
+        eid, etype, args = m.group(1), m.group(2), m.group(3)
+        defs.add(eid)
+        parsed.append((eid, etype, args))
+
+    for eid, etype, args in parsed:
+        if "_" in etype:
+            errs.append(f"Invalid STEP entity with underscore #{eid}={etype} (e.g. IFCAXIS2PLACEMENT3D)")
+        if etype in (
+            "IFCUNITASSIGNMENT", "IFCRELAGGREGATES", "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+            "IFCRELDEFINESBYPROPERTIES", "IFCPROPERTYSET", "IFCPRODUCTDEFINITIONSHAPE",
+            "IFCSHAPEREPRESENTATION", "IFCLOCALPLACEMENT", "IFCAXIS2PLACEMENT3D",
+        ) and "#" not in args:
+            errs.append(f"Missing '#' before entity refs in #{eid}={etype}({args[:60]})")
+        elif etype == "IFCPROJECT" and re.search(r",\s*\(\s*\d+\s*\)\s*,\s*\d+\s*$", args):
+            errs.append(f"Missing '#' in IFCPROJECT refs #{eid} ({args[-40:]})")
+        if etype in _IFC_ROOT_ENTITIES:
+            gm = re.match(r"^\s*'([^']*)'", args)
+            if not gm or not _IFC_GUID_RE.match(gm.group(1)):
+                bad_gid = gm.group(1) if gm else "<missing>"
+                errs.append(f"Invalid 22-char IfcGloballyUniqueId {bad_gid!r} on #{eid}={etype} (use valid 22-char base64 GUID!)")
+        # Check referenced #IDs exist in DATA section (ignore # inside quoted strings)
+        unquoted = re.sub(r"'[^']*'", "", args)
+        for ref in re.findall(r"#(\d+)", unquoted):
+            if ref not in defs:
+                errs.append(f"Dangling STEP reference #{ref} used in #{eid}={etype}")
+                break
+        if len(errs) >= 6:
+            break
+    return errs
+
+
+_PLACEHOLDER_RE = re.compile(
+    r"(?:\b(?:TBD|TODO|FIXME)\b|dummy\s+content|lorem\s+ipsum|\bplaceholder\b|\[insert\b|to\s+be\s+determined)",
+    re.IGNORECASE,
+)
+
+
+def detect_placeholder_tokens(text: str) -> list[str]:
+    """Detects unresolved placeholder strings (TBD, TODO, dummy content, placeholder) in deliverables."""
+    hits: list[str] = []
+    for line in (text or "").splitlines():
+        m = _PLACEHOLDER_RE.search(line)
+        if m:
+            hits.append(f"{m.group(0)!r} in: {line.strip()[:80]}")
+            if len(hits) >= 4:
+                break
+    return hits

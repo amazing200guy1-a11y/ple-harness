@@ -213,6 +213,37 @@ class EngineeringInvariantsTests(unittest.TestCase):
             code = m.group(1).replace("__EXPECTED_DELIVERABLES__", rep) if rep else m.group(1)
             ast.parse(code)
 
+    def test_invariant_13_step_guid_and_placeholder_guards(self):
+        pad = "\n" + "\n".join(f"#{i}=IFCDIRECTION((0.,0.,1.));" for i in range(50, 260))
+        bad_ifc = (
+            "ISO-10303-21;\nDATA;\n"
+            "#1=IFCPROJECT('1lXF4C$jXBsAD$f8IpBH0l',$,'C',$,$,$,$,(#10),#5);\n"
+            "#12=IFCSITE('id_SITE_BAD',$,'Site',$,$,$,$,$,$,$,$,$,$,$);\n"
+            "#100=IFCBUILDING('pset_DH_P1',$,'DH',$,$,$,#999,$,$,$,$,$);\n"
+            + pad + "\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+        errs = inv.validate_ifc_step_text(bad_ifc)
+        self.assertTrue(any("IfcGloballyUniqueId" in e for e in errs))
+        self.assertTrue(any("Dangling STEP reference #999" in e for e in errs))
+
+        good_gid = "1lXF4C$jXBsAD$f8IpBH0l"
+        good_ifc = (
+            "ISO-10303-21;\nDATA;\n"
+            f"#1=IFCPROJECT('{good_gid}',$,'C',$,$,$,$,(#10),#5);\n"
+            "#5=IFCUNITASSIGNMENT((#2));\n#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n"
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1E-5,#9,$);\n"
+            "#9=IFCAXIS2PLACEMENT3D(#6,#7,#8);\n#6=IFCCARTESIANPOINT((0.,0.,0.));\n#7=IFCDIRECTION((0.,0.,1.));\n#8=IFCDIRECTION((1.,0.,0.));\n"
+            f"#12=IFCSITE('00gV76XNn5wxa7Ft1prHlq',$,'Site',$,$,$,$,$,$,$,$,$,$,$);\n"
+            f"#100=IFCBUILDING('20gV76XNn5wxa7Ft1prHlq',$,'DH',$,$,$,#9,$,$,$,$,$);\n"
+            + pad + "\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+        self.assertEqual(inv.validate_ifc_step_text(good_ifc), [])
+
+        ph_bad = inv.detect_placeholder_tokens("BP-2,EOR-2-001,R. Ostrander,HIGH,VALID,,Incorporated,TBD,INCORPORATED")
+        self.assertEqual(len(ph_bad), 1)
+        ph_ok = inv.detect_placeholder_tokens("BP-2,EOR-2-001,R. Ostrander,HIGH,VALID,,Incorporated,S-101; S-102,INCORPORATED")
+        self.assertEqual(ph_ok, [])
+
 
 if __name__ == "__main__":
     unittest.main()

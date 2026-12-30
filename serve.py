@@ -360,19 +360,30 @@ for fp_pdf in sorted(set(fp for fp in (output_files + created_deliverables) if f
     except Exception as pex:
         errors.append(f"Corrupt PDF {fp_pdf}: {pex}")
 
-# 0. Auto-mirror /filesystem/<task>/output/* <-> /filesystem/filesystem/<task>/output/* keeping NEWEST mtime
+# 0. Auto-mirror /filesystem <-> /filesystem/filesystem and /app/files <-> /app/files/filesystem keeping the VALID LARGER deliverable
 import shutil
 for fp in list(output_files):
-    if fp.startswith("/filesystem/") and "/output/" in fp:
-        alt = fp.replace("/filesystem/", "/filesystem/filesystem/", 1) if not fp.startswith("/filesystem/filesystem/") else fp.replace("/filesystem/filesystem/", "/filesystem/", 1)
-        if alt != fp and os.path.exists(fp):
-            try:
-                if not os.path.exists(alt) or os.path.getmtime(fp) > os.path.getmtime(alt) + 0.5:
-                    os.makedirs(os.path.dirname(alt), exist_ok=True)
-                    shutil.copy2(fp, alt)
-                    checked.append(f"Synced dual-path deliverable -> {alt}")
-            except Exception:
-                pass
+    if "/output/" not in fp and "/submission/" not in fp:
+        continue
+    alt = None
+    if fp.startswith("/filesystem/filesystem/"):
+        alt = fp.replace("/filesystem/filesystem/", "/filesystem/", 1)
+    elif fp.startswith("/filesystem/"):
+        alt = fp.replace("/filesystem/", "/filesystem/filesystem/", 1)
+    elif fp.startswith("/app/files/filesystem/"):
+        alt = fp.replace("/app/files/filesystem/", "/app/files/", 1)
+    elif fp.startswith("/app/files/"):
+        alt = fp.replace("/app/files/", "/app/files/filesystem/", 1)
+    if alt and alt != fp and os.path.exists(fp):
+        try:
+            sz_src = os.path.getsize(fp)
+            sz_alt = os.path.getsize(alt) if os.path.exists(alt) else -1
+            if not os.path.exists(alt) or (sz_src > sz_alt and sz_src > 500) or (os.path.getmtime(fp) > os.path.getmtime(alt) + 0.5 and sz_src >= sz_alt):
+                os.makedirs(os.path.dirname(alt), exist_ok=True)
+                shutil.copy2(fp, alt)
+                checked.append(f"Synced dual-path deliverable ({sz_src} B) -> {alt}")
+        except Exception:
+            pass
 
 # 1. Validate Python solution scripts (compile + test run if solution.py)
 for fp in sorted(set(output_files)):
@@ -406,14 +417,20 @@ if ifc_files:
             m = ifcopenshell.open(fp)
             if hasattr(ifcopenshell.validate, "json_logger"):
                 logger = ifcopenshell.validate.json_logger()
-                ifcopenshell.validate.validate(m, logger)
+                try:
+                    ifcopenshell.validate.validate(m, logger, express_rules=True)
+                except TypeError:
+                    ifcopenshell.validate.validate(m, logger)
                 stmts = getattr(logger, "statements", [])
             else:
                 stmts = []
                 class _L:
                     def error(self, msg, *a): stmts.append(msg % a if a else str(msg))
                     def warning(self, *a): pass
-                ifcopenshell.validate.validate(m, _L())
+                try:
+                    ifcopenshell.validate.validate(m, _L(), express_rules=True)
+                except TypeError:
+                    ifcopenshell.validate.validate(m, _L())
             if stmts:
                 msgs = [str(s.get("message", s) if isinstance(s, dict) else s)[:220] for s in stmts[:6]]
                 errors.append(f"IFC schema violations ({len(stmts)}) in {fp}: " + " | ".join(msgs))
@@ -452,37 +469,17 @@ if ifc_files:
                 if json_bad:
                     errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
     except ImportError:
-        import re as _re_step
+        import sys as _sys_i; _sys_i.path.append("/tmp")
+        import invariants as _inv_step
         for fp_raw in ifc_files:
             if os.path.getsize(fp_raw) == 0:
                 continue
             raw_ifc = open(fp_raw, encoding="utf-8", errors="replace").read()
-            n_lines = raw_ifc.count("\n")
-            if os.path.getsize(fp_raw) < 12000 or "IFCSITE" not in raw_ifc.upper() or n_lines < 60:
-                errors.append(f"IFC missing IfcSite or too small/stub without ifcopenshell ({os.path.getsize(fp_raw)} B, {n_lines} lines): {fp_raw}")
-                continue
-            step_defs = set()
-            step_errs = []
-            for ln in raw_ifc.splitlines():
-                m = _re_step.match(r"^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);\s*$", ln.strip())
-                if not m:
-                    continue
-                eid, etype, args = m.group(1), m.group(2), m.group(3)
-                step_defs.add(eid)
-                if "_" in etype:
-                    step_errs.append(f"Invalid STEP entity name with underscore #{eid}={etype} (e.g. use IFCAXIS2PLACEMENT3D)")
-                if etype in ("IFCUNITASSIGNMENT", "IFCRELAGGREGATES", "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELDEFINESBYPROPERTIES", "IFCPROPERTYSET", "IFCPRODUCTDEFINITIONSHAPE", "IFCSHAPEREPRESENTATION", "IFCLOCALPLACEMENT") and "#" not in args:
-                    step_errs.append(f"Missing '#' before entity ID references in #{eid}={etype}({args[:60]})")
-                elif etype == "IFCAXIS2PLACEMENT3D" and "#" not in args:
-                    step_errs.append(f"Missing '#' before point/dir refs in #{eid}={etype}({args[:60]})")
-                elif etype == "IFCPROJECT" and _re_step.search(r",\s*\(\s*\d+\s*\)\s*,\s*\d+\s*$", args):
-                    step_errs.append(f"Missing '#' in IFCPROJECT refs #{eid} ({args[-40:]})")
-                if len(step_errs) >= 5:
-                    break
+            step_errs = _inv_step.validate_ifc_step_text(raw_ifc)
             if step_errs:
-                errors.append(f"STEP IFC syntax errors in {fp_raw}: " + " | ".join(step_errs))
+                errors.append(f"STEP IFC syntax/GUID errors in {fp_raw}: " + " | ".join(step_errs))
             else:
-                checked.append(f"ifcopenshell not in task env; strict STEP IFC check ran ({os.path.getsize(fp_raw)} B): {fp_raw}")
+                checked.append(f"ifcopenshell not in task env; strict STEP IFC + 22-char GUID check PASS ({os.path.getsize(fp_raw)} B): {fp_raw}")
     except Exception as exc:
         errors.append(f"IFC validate error: {exc}")
 
@@ -514,8 +511,11 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                         if ext in (".xlsx", ".xlsm", ".dxf", ".csv", ".json"):
                             h = hashlib.sha256(raw_bytes).hexdigest()
                             hash_by_ext.setdefault((ext, h), []).append(zn)
-                    if zlow.endswith(".md") and (zinfo.file_size < 120 or "dummy content" in raw_bytes.decode("utf-8", errors="replace").lower()):
-                        errors.append(f"Toy/stub markdown in ZIP ({zinfo.file_size} B): {zn} — populate complete engineering content")
+                    if zlow.endswith(".md"):
+                        md_txt = raw_bytes.decode("utf-8", errors="replace")
+                        ph = _inv.detect_placeholder_tokens(md_txt) if _inv else []
+                        if zinfo.file_size < 260 or ph:
+                            errors.append(f"Stub/placeholder markdown in ZIP {zn} ({zinfo.file_size} B, hits={ph[:2]}) — write full engineering narrative & computed values")
                     elif zlow.endswith(".json"):
                         try:
                             jobj = json.loads(raw_bytes.decode("utf-8", errors="replace"))
@@ -544,9 +544,13 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                         except Exception as pex:
                             errors.append(f"Corrupt PDF in ZIP {zn}: {pex}")
                     elif zlow.endswith(".csv"):
-                        rows = [r for r in zf.read(zn).decode("utf-8", errors="replace").splitlines() if r.strip()]
+                        csv_txt = raw_bytes.decode("utf-8", errors="replace")
+                        rows = [r for r in csv_txt.splitlines() if r.strip()]
                         data_rows = max(0, len(rows) - 1)
-                        if "constraint_register" in zlow and data_rows < 22:
+                        ph_csv = _inv.detect_placeholder_tokens(csv_txt) if _inv else []
+                        if ph_csv:
+                            errors.append(f"Unresolved placeholder(s) (TBD/TODO) in ZIP CSV {zn}: {ph_csv[:2]} — compute exact values for every row!")
+                        elif "constraint_register" in zlow and data_rows < 22:
                             errors.append(f"Incomplete constraint_register CSV in ZIP ({data_rows} rows) — sweep ALL governing documents/subfolders for >=22 distinct verified rows")
                         elif any(k in zlow for k in ("disposition", "sheet_index", "wire_schedule", "takeoff", "panel", "schedule")) and data_rows < 4:
                             errors.append(f"Toy/stub CSV in ZIP ({data_rows} data rows): {zn} — extract ALL real project rows, not 1-2 examples")
@@ -642,8 +646,8 @@ Strict Rules:
 3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash`. Write a complete working first version of EVERY required file on disk by Turn 12, then refine & verify.
    - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` (via `reportlab`/`weasyprint`/`libreoffice --headless --convert-to pdf` or `pymupdf` PDF writer) / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
-   - CLEAN RELATIVE ZIPs & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER clone identical placeholder files or leave empty dicts, empty lists, or `0` fields in JSON deliverables — compute every building/system separately with real engineering data!
-5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), pass all required non-optional attributes (e.g. `WorldCoordinateSystem=axis3d` on `IfcGeometricRepresentationContext`, non-empty `HasProperties` on `IfcPropertySet`, valid `Units` + `RepresentationContexts` on `IfcProject`), and run `ifcopenshell.validate.validate(model, json_logger())` until `0` errors remain. If `ifcopenshell` is NOT installed, inspect `example.ifc` and follow exact STEP syntax (`#` before EVERY entity ref like `(#2,#3,#1)`, `IFCAXIS2PLACEMENT3D` with NO underscores, `*` for derived attributes).
+   - CLEAN RELATIVE ZIPs, ZERO PLACEHOLDERS & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER leave `"TBD"`, `"TODO"`, `"placeholder"`, `0`-filled JSON objects, `1-2` row toy CSVs, `<300 B` stub `design_basis.md`/`MOP.md` files, or cloned/identical files across buildings/systems!
+5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), pass all required non-optional attributes (e.g. `WorldCoordinateSystem=axis3d` on `IfcGeometricRepresentationContext`, non-empty `HasProperties` on `IfcPropertySet`, valid `Units` + `RepresentationContexts` on `IfcProject`), and run `ifcopenshell.validate.validate(model, json_logger(), express_rules=True)` until `0` errors remain. If `ifcopenshell` is NOT installed, generate VALID 22-character Base64 `IfcGloballyUniqueId` strings (`[0-3][0-9A-Za-z_$]{{21}}` — NEVER `'id_DH_P1'` or `'pset_networks'`), `#` before EVERY entity ref like `(#2,#3,#1)`, `IFCAXIS2PLACEMENT3D` with NO underscores, `*` for derived attributes, and zero dangling `#ID` refs!
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
