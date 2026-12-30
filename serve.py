@@ -1216,7 +1216,7 @@ async def ask_model(
             m.pop("reasoning", None)
         kwargs["messages"] = marked(messages)
         continue
-      if "image" in body.lower() and any(isinstance(m.get("content"), list) for m in messages):
+      if any(k in body.lower() for k in ("image", "multimodal", "vision")) and any(isinstance(m.get("content"), list) for m in messages):
         for i, m in enumerate(messages):
           if isinstance(m.get("content"), list):
             txt_parts = [p.get("text", "") for p in m["content"] if p.get("type") == "text"]

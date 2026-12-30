@@ -340,7 +340,9 @@ jobs:
                           break
                   status = "skipped(unmeasured)"
                   if meas and src_art is not None:
-                      old_sc = float(tasks_map.get(tid, {}).get("score") or -1.0)
+                      prev_entry = tasks_map.get(tid, {})
+                      old_raw = prev_entry.get("reward") if prev_entry.get("reward") is not None else prev_entry.get("score")
+                      old_sc = float(old_raw) if old_raw is not None else -1.0
                       dst = art_dir / tid
                       new_has_files = (src_art / "files").is_dir() and any(p.is_file() for p in (src_art / "files").rglob("*"))
                       old_has_files = (dst / "files").is_dir() and any(p.is_file() for p in (dst / "files").rglob("*"))
@@ -355,6 +357,7 @@ jobs:
                           tasks_map[tid] = {
                               "id": tid,
                               "score": sc,
+                              "reward": sc,
                               "measured": True,
                               "seconds": secs,
                               "tokens": toks,
@@ -366,7 +369,7 @@ jobs:
                   rows.append((tid, sc, meas, secs, in_t, ca_t, out_t, status))
 
           if tasks_map:
-              man["score"] = round(sum(float(v.get("score") or 0.0) for v in tasks_map.values()) / 29.0, 4)
+              man["score"] = round(sum(float(v.get("reward") if v.get("reward") is not None else v.get("score") or 0.0) for v in tasks_map.values()) / 29.0, 4)
           man_path.write_text(json.dumps(man, indent=2) + "\n")
 
           summary = ["## PLE Cloud Batch Results", "", "| Task | Score | Measured | Secs | Input Tok | Cache | Output | Action |", "|---|---:|:---:|---:|---:|---:|---:|---|"]

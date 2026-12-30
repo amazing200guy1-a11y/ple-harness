@@ -299,6 +299,7 @@ class EngineeringInvariantsTests(unittest.TestCase):
         src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
         self.assertIn("_NIM_FALLBACKS", src)
         self.assertIn("openai.NotFoundError", src)
+        self.assertIn('"multimodal"', src)
         self.assertIn("WaterBalance unit bug", pf)
         self.assertIn("Excel column-shift mismatch", pf)
         self.assertIn("Missing template JSON key", pf)
