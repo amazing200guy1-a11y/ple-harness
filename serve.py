@@ -56,7 +56,7 @@ WRAP_UP = {
     "content": "Time is up for this step. Stop and reply with your final answer.",
 }
 RESULT_CHARS = 16_000
-COMPACT_KEEP_CHARS = 800
+COMPACT_KEEP_CHARS = 1400
 MAX_NUDGES = 3
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 _IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
@@ -246,7 +246,7 @@ try:
     import sys
     sys.path.append("/tmp")
     import ep_formulas as _ep
-    project_digest = _ep.batch_read_project(task_root, max_chars=7000, per_file_chars=800)
+    project_digest = _ep.batch_read_project(task_root, max_chars=9500, per_file_chars=1400)
     with open("/tmp/project_digest.txt", "w", encoding="utf-8") as _df:
         _df.write(project_digest)
 except Exception as _exc:
@@ -265,7 +265,7 @@ digest = {
 }
 print(json.dumps(digest, indent=1)[:5500])
 if project_digest:
-    print("\n=== AUTO PROJECT DIGEST ===\n" + project_digest[:4500])
+    print("\n=== AUTO PROJECT DIGEST ===\n" + project_digest[:6500])
 """
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.

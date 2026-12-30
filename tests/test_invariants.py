@@ -244,6 +244,23 @@ class EngineeringInvariantsTests(unittest.TestCase):
         ph_ok = inv.detect_placeholder_tokens("BP-2,EOR-2-001,R. Ostrander,HIGH,VALID,,Incorporated,S-101; S-102,INCORPORATED")
         self.assertEqual(ph_ok, [])
 
+    def test_invariant_14_bucket_b_triage_reads_late_pdf_notes_and_json(self):
+        pages = [f"Intro overview page {i} filler text " * 6 for i in range(1, 9)]
+        pages.append("GENERAL NOTES & REVISION REV 2: Emergency spillway crest = 2858.50 ft, Factor of Safety = 3.0.")
+        pages.append("Closing cover sheet")
+        digest = ep.summarize_pdf_pages(pages, max_chars=1400)
+        self.assertIn("[P1]", digest)
+        self.assertIn("[P9]", digest)
+        self.assertIn("2858.50 ft", digest)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_dir = Path(tmp) / "specs"
+            p_dir.mkdir()
+            (p_dir / "design_limits.json").write_text('{"max_drift_mm": 12.5, "seismic_cat": "III"}', encoding="utf-8")
+            out = ep.batch_read_project(tmp)
+            self.assertIn("design_limits.json", out)
+            self.assertIn("12.5", out)
+
 
 if __name__ == "__main__":
     unittest.main()

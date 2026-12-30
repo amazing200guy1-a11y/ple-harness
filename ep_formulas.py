@@ -10,6 +10,7 @@ from __future__ import annotations
 import heapq
 import math
 import os
+import re
 from typing import Any, Sequence
 
 
@@ -462,44 +463,98 @@ def route_orthogonal_3d(
     raise RuntimeError(f"No clash-free orthogonal route found from {s} to {g} with pad={pad}mm")
 
 
-def batch_read_project(root_dir: str, max_chars: int = 12000, per_file_chars: int = 1200) -> str:
-    """Zero-token single-call digest of governing project PDFs, DOCXs, XLSXs, CSVs, and MDs."""
+_KEY_PDF_RE = re.compile(
+    r"(?:general\s+note|schedule|addend|revision|\brev\.?\s*\d|criteri|rfi|"
+    r"table\s*\d|tolerance|factor\s+of\s+safety|datum|elevation|surcharge|"
+    r"summary|disposition|spillway|settlement|seismic|wind|conveyance)",
+    re.IGNORECASE,
+)
+
+
+def summarize_pdf_pages(page_texts: Sequence[str], max_chars: int = 1600) -> str:
+    """Keeps leading pages (1-4) plus keyword-matched engineering notes/schedules from later pages."""
+    if not page_texts:
+        return ""
+    lead_budget = int(max_chars * 0.62)
+    parts: list[str] = []
+    used = 0
+    for idx, txt in enumerate(page_texts[:4], 1):
+        clean = " ".join((txt or "").split())
+        if not clean:
+            continue
+        piece = f"[P{idx}] {clean}"
+        if used + len(piece) > lead_budget:
+            rem = max(0, lead_budget - used - 8)
+            if rem > 40:
+                parts.append(piece[:rem] + "...")
+                used += rem
+            break
+        parts.append(piece)
+        used += len(piece) + 1
+
+    if len(page_texts) > 4:
+        late_hits: list[str] = []
+        for idx in range(4, len(page_texts)):
+            raw = page_texts[idx] or ""
+            clean = " ".join(raw.split())
+            if not clean:
+                continue
+            if _KEY_PDF_RE.search(raw):
+                late_hits.append(f"[P{idx + 1}] {clean[:340]}")
+        if late_hits:
+            for hit in late_hits:
+                if used + len(hit) + 1 > max_chars:
+                    break
+                parts.append(hit)
+                used += len(hit) + 1
+        elif len(page_texts) > 4:
+            tail = " ".join((page_texts[-1] or "").split())
+            if tail and used + 120 < max_chars:
+                parts.append(f"[P{len(page_texts)}] {tail[:max_chars - used - 16]}")
+    return "\n".join(parts)[:max_chars]
+
+
+def batch_read_project(root_dir: str, max_chars: int = 14000, per_file_chars: int = 1600) -> str:
+    """Zero-token single-call digest of governing project PDFs, DOCXs, XLSXs, JSONs, YAMLs, and CSVs."""
     sections: list[str] = []
     total = 0
+    exts = (".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".xml", ".json", ".yaml", ".yml")
     for dp, dns, fns in os.walk(root_dir):
         dns[:] = sorted(d for d in dns if d not in (".git", "__pycache__", "node_modules", ".venv", "output", "submission"))
         for fn in sorted(fns):
             fp = os.path.join(dp, fn)
             low = fn.lower()
-            if low in ("task.md", "readme.md") or not low.endswith((".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".xml")):
+            if low in ("task.md", "readme.md", "package-lock.json") or not low.endswith(exts):
                 continue
             rel = os.path.relpath(fp, root_dir)
             body = ""
             try:
                 if low.endswith(".pdf"):
+                    pages: list[str] = []
                     try:
                         import pymupdf
                         doc = pymupdf.open(fp)
-                        body = "\n".join(p.get_text("text") for p in doc[:6])
+                        pages = [p.get_text("text") for p in doc]
                     except ImportError:
                         import pypdf
                         rd = pypdf.PdfReader(fp)
-                        body = "\n".join((rd.pages[i].extract_text() or "") for i in range(min(6, len(rd.pages))))
+                        pages = [(p.extract_text() or "") for p in rd.pages]
+                    body = summarize_pdf_pages(pages, max_chars=per_file_chars)
                 elif low.endswith(".docx"):
                     import docx
                     d = docx.Document(fp)
-                    lines = [p.text.strip() for p in d.paragraphs[:40] if p.text.strip()]
-                    for t in d.tables[:3]:
-                        lines.extend(" | ".join(c.text.strip()[:35] for c in r.cells) for r in t.rows[:10])
+                    lines = [p.text.strip() for p in d.paragraphs[:60] if p.text.strip()]
+                    for t in d.tables[:6]:
+                        lines.extend(" | ".join(c.text.strip()[:40] for c in r.cells) for r in t.rows[:14])
                     body = "\n".join(lines)
                 elif low.endswith((".xlsx", ".xlsm")):
                     import openpyxl
                     wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
                     lines = []
-                    for sn in wb.sheetnames[:4]:
+                    for sn in wb.sheetnames[:6]:
                         lines.append(f"[{sn}]")
                         for idx, row in enumerate(wb[sn].iter_rows(values_only=True)):
-                            if idx >= 12:
+                            if idx >= 18:
                                 break
                             if any(row):
                                 lines.append(str([c for c in row[:12]]))
