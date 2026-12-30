@@ -271,6 +271,17 @@ class EngineeringInvariantsTests(unittest.TestCase):
             self.assertIn("design_limits.json", out)
             self.assertIn("12.5", out)
 
+    def test_invariant_15_serve_pareto_bounds_and_postflight_doc_audit(self):
+        import pathlib, re
+        src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
+        self.assertIn("MAX_WORK_TURNS = 45", src)
+        self.assertIn("def _audit_doc_text(", src)
+        self.assertIn("Removed stray scratch helper from deliverables dir", src)
+        m = re.search(r'POSTFLIGHT_PY = r"""(.*?)"""', src, re.S)
+        self.assertIsNotNone(m)
+        self.assertIn("_audit_doc_text(ptxt", m.group(1))
+        self.assertIn("_audit_doc_text(txt_body", m.group(1))
+
 
 if __name__ == "__main__":
     unittest.main()

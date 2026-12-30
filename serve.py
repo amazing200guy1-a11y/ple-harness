@@ -77,7 +77,7 @@ CHECK_SHARE = 0.22
 MIN_STEP_SEC = 25
 MAX_FIX_ROUNDS = 2
 MAX_PLAN_TURNS = 3
-MAX_WORK_TURNS = 55
+MAX_WORK_TURNS = 45
 MAX_FIX_TURNS = 16
 MAX_VERIFY_TURNS = 3
 
@@ -270,7 +270,22 @@ if project_digest:
 
 # Executed inside the task container at ZERO LLM token cost after Worker finishes.
 POSTFLIGHT_PY = r"""
-import os, json, glob, subprocess, zipfile, py_compile, hashlib, io
+import os, json, glob, subprocess, zipfile, py_compile, hashlib, io, sys
+sys.path.append("/tmp")
+try:
+    import invariants as _inv
+except Exception:
+    _inv = None
+
+def _audit_doc_text(raw_txt, kind, loc, errors, checked, min_chars=280):
+    clean = (raw_txt or "").strip()
+    ph = _inv.detect_placeholder_tokens(clean) if _inv else []
+    if len(clean) < min_chars:
+        errors.append(f"Empty/stub {kind} ({len(clean)} chars < {min_chars}): {loc} — write full technical content & quantified calculations")
+    elif ph:
+        errors.append(f"Unresolved placeholder(s) in {kind} {loc}: {ph[:3]} — replace every placeholder with verified values")
+    else:
+        checked.append(f"{kind} valid ({len(clean)} chars): {loc}")
 
 EXPECTED_DELIVERABLES = __EXPECTED_DELIVERABLES__
 errors = []
@@ -306,6 +321,13 @@ for r in search_roots:
             except OSError:
                 is_changed = False
             if is_changed and fn.lower().endswith(DELIV_EXTS + (".py", ".csv", ".md", ".json", ".txt")):
+                if fn.lower().endswith(".py") and fn != "solution.py" and fp.startswith(("/app/files/", "/filesystem/")) and (fn in ("verify_calculations.py", "build_memo.py", "build_solution.py", "helper.py", "solve_tmp.py") or fn.startswith(("tmp_", "debug_", "verify_"))):
+                    try:
+                        os.remove(fp)
+                        checked.append(f"Removed stray scratch helper from deliverables dir: {fp}")
+                        continue
+                    except OSError:
+                        pass
                 new_or_modified.append(fp)
             if (is_changed and fn.lower().endswith(DELIV_EXTS)) or any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
                 output_files.append(fp)
@@ -332,11 +354,11 @@ if EXPECTED_DELIVERABLES:
                 try:
                     import docx
                     d_obj = docx.Document(fp_hit)
-                    txt_len = sum(len(p.text.strip()) for p in d_obj.paragraphs) + sum(len(c.text.strip()) for t in d_obj.tables for r in t.rows for c in r.cells)
-                    if txt_len < 120:
-                        errors.append(f"DOCX deliverable looks empty/stub ({txt_len} chars): {fp_hit}")
-                    else:
-                        checked.append(f"DOCX valid ({len(d_obj.paragraphs)} paras, {len(d_obj.tables)} tables, {txt_len} chars): {fp_hit}")
+                    txt_body = "\n".join(
+                        [p.text.strip() for p in d_obj.paragraphs if p.text.strip()]
+                        + [c.text.strip() for t in d_obj.tables for r in t.rows for c in r.cells if c.text.strip()]
+                    )
+                    _audit_doc_text(txt_body, f"DOCX ({len(d_obj.paragraphs)}p/{len(d_obj.tables)}t)", fp_hit, errors, checked, min_chars=280)
                 except Exception as dex:
                     errors.append(f"Corrupt DOCX {fp_hit}: {dex}")
 
@@ -353,12 +375,35 @@ for fp_pdf in sorted(set(fp for fp in (output_files + created_deliverables) if f
             prd = pypdf.PdfReader(fp_pdf)
             npages = len(prd.pages)
             ptxt = "\n".join((p.extract_text() or "") for p in prd.pages[:6])
-        if npages < 1 or len(ptxt.strip()) < 150:
-            errors.append(f"PDF deliverable empty/blank ({npages} pages, {len(ptxt.strip())} chars): {fp_pdf}")
+        if npages < 1:
+            errors.append(f"PDF deliverable has 0 pages: {fp_pdf}")
         else:
-            checked.append(f"PDF valid ({npages} pages, {len(ptxt.strip())} chars): {fp_pdf}")
+            _audit_doc_text(ptxt, f"PDF ({npages}p)", fp_pdf, errors, checked, min_chars=180)
     except Exception as pex:
         errors.append(f"Corrupt PDF {fp_pdf}: {pex}")
+
+# Validate changed standalone .md/.txt/.json/.csv files against placeholders & empty stubs
+for fp_st in sorted(set(new_or_modified)):
+    if not os.path.exists(fp_st) or not fp_st.startswith(("/app/files/", "/filesystem/", "/app/output/")):
+        continue
+    low_st = fp_st.lower()
+    try:
+        if low_st.endswith((".md", ".txt")) and os.path.getsize(fp_st) < 500000:
+            raw_st = open(fp_st, encoding="utf-8", errors="replace").read()
+            is_req_txt = any(fp_st.endswith(r) or os.path.basename(fp_st) == os.path.basename(r) for r in EXPECTED_DELIVERABLES)
+            min_len = 260 if ("/output/" in fp_st or "/submission/" in fp_st or is_req_txt) else 1
+            _audit_doc_text(raw_st, os.path.splitext(low_st)[1].upper().strip("."), fp_st, errors, checked, min_chars=min_len)
+        elif low_st.endswith(".json") and "/tmp/" not in fp_st:
+            jobj = json.load(open(fp_st, encoding="utf-8", errors="replace"))
+            if _inv and _inv.is_stub_json_payload(jobj):
+                errors.append(f"Empty/zeroed standalone JSON stub: {fp_st} — populate real computed values!")
+        elif low_st.endswith(".csv"):
+            csv_raw = open(fp_st, encoding="utf-8", errors="replace").read()
+            ph_c = _inv.detect_placeholder_tokens(csv_raw) if _inv else []
+            if ph_c:
+                errors.append(f"Unresolved placeholder(s) in CSV {fp_st}: {ph_c[:3]}")
+    except Exception:
+        pass
 
 # 0. Auto-mirror /filesystem <-> /filesystem/filesystem and /app/files <-> /app/files/filesystem keeping the VALID LARGER deliverable
 import shutil
@@ -484,12 +529,6 @@ if ifc_files:
         errors.append(f"IFC validate error: {exc}")
 
 # 3. Validate ZIP archives & inner deliverable completeness (Zero-Token Toy-Stub Blocker!)
-import sys; sys.path.append("/tmp")
-try:
-    import invariants as _inv
-except Exception:
-    _inv = None
-
 for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") and os.path.exists(fp))):
     try:
         with zipfile.ZipFile(fp) as zf:
@@ -529,18 +568,22 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                         try:
                             import docx
                             d_obj = docx.Document(io.BytesIO(raw_bytes))
-                            txt_len = sum(len(p.text.strip()) for p in d_obj.paragraphs) + sum(len(c.text.strip()) for t in d_obj.tables for r in t.rows for c in r.cells)
-                            if txt_len < 120:
-                                errors.append(f"Empty/stub DOCX in ZIP ({txt_len} chars): {zn}")
+                            txt_body = "\n".join(
+                                [p.text.strip() for p in d_obj.paragraphs if p.text.strip()]
+                                + [c.text.strip() for t in d_obj.tables for r in t.rows for c in r.cells if c.text.strip()]
+                            )
+                            _audit_doc_text(txt_body, "ZIP DOCX", zn, errors, checked, min_chars=280)
                         except Exception as dex:
                             errors.append(f"Corrupt DOCX in ZIP {zn} (build cleanly via python-docx): {dex}")
                     elif zlow.endswith(".pdf"):
                         try:
                             import pypdf
                             prd = pypdf.PdfReader(io.BytesIO(raw_bytes))
-                            ptxt = "\n".join((p.extract_text() or "") for p in prd.pages[:4])
-                            if len(prd.pages) < 1 or len(ptxt.strip()) < 150:
-                                errors.append(f"Empty/stub PDF in ZIP ({len(prd.pages)} pages, {len(ptxt.strip())} chars): {zn}")
+                            ptxt = "\n".join((p.extract_text() or "") for p in prd.pages[:6])
+                            if len(prd.pages) < 1:
+                                errors.append(f"Empty PDF in ZIP (0 pages): {zn}")
+                            else:
+                                _audit_doc_text(ptxt, f"ZIP PDF ({len(prd.pages)}p)", zn, errors, checked, min_chars=180)
                         except Exception as pex:
                             errors.append(f"Corrupt PDF in ZIP {zn}: {pex}")
                     elif zlow.endswith(".csv"):
@@ -1242,7 +1285,7 @@ async def run_agent(
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
-      if final and turns in (12, 22, 30, 36):
+      if final and turns in (12, 20, 28, 35):
         note += f" [MILESTONE Turn {turns}: STOP single-page PDF browsing — write and run /tmp/build_solution.py to generate EVERY required deliverable file on disk NOW!]"
       if isinstance(messages[-1]["content"], list):
         messages[-1]["content"].append({"type": "text", "text": note})

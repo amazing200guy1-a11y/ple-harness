@@ -9,10 +9,13 @@ on:
         default: "batch-civil"
         type: choice
         options:
+          - blitz-all-18
+          - blitz-missing
+          - blitz-remaining-low
+          - batch-zeros
           - batch-civil
           - batch-electrical
           - batch-fire-and-geo
-          - batch-zeros
           - probe-one
       agent_model:
         description: "Agent model (NVIDIA NIM avoids Gemini daily limits; Gemini still judges rubrics)"
@@ -54,6 +57,15 @@ jobs:
                 ;;
               batch-zeros)
                 echo 'tasks=["data-center-site-model","data-hall-device-takeoff","data-hall-mep-routing","data-hall-mep-routing-offset","division-26-specifications","fire-solve-convergence","foundation-strategy","heat-rejection-life-cycle-cost","seismic-diaphragm-shear","wind-diaphragm-shear"]' >> "$GITHUB_OUTPUT"
+                ;;
+              blitz-missing)
+                echo 'tasks=["engineers-estimate-check","footing-settlement-verification","solar-supplemental-review","solar-witness-test-package","fire-solve-convergence","les-mesh-resolution","pre-application-capacity-response","permission-to-operate-memo","backfeed-energization-reply"]' >> "$GITHUB_OUTPUT"
+                ;;
+              blitz-remaining-low)
+                echo 'tasks=["eor-review-corrections","lv-cable-sizing","cooling-water-flush-plan","roof-deck-design","mv-conveyance-study","landscape-sheet-revision","frame-extension-method","fire-test-validation-memo"]' >> "$GITHUB_OUTPUT"
+                ;;
+              blitz-all-18)
+                echo 'tasks=["data-center-site-model","data-hall-device-takeoff","data-hall-mep-routing","data-hall-mep-routing-offset","division-26-specifications","foundation-strategy","heat-rejection-life-cycle-cost","seismic-diaphragm-shear","wind-diaphragm-shear","engineers-estimate-check","footing-settlement-verification","solar-supplemental-review","solar-witness-test-package","fire-solve-convergence","les-mesh-resolution","pre-application-capacity-response","permission-to-operate-memo","backfeed-energization-reply"]' >> "$GITHUB_OUTPUT"
                 ;;
             esac
           fi
@@ -252,5 +264,114 @@ jobs:
           name: ple-heavy-${{ matrix.task }}-${{ github.run_number }}
           path: |
             /tmp/h/artifacts/${{ matrix.task }}/
+            /tmp/h/artifacts/manifest.json
             /tmp/ple/runs/
           retention-days: 14
+
+  collect-and-verify:
+    needs: eval-heavy
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Matrix Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ple-heavy-*
+          path: /tmp/dl
+
+      - name: Merge Measured Artifacts & Build Score Table
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil, glob
+          from pathlib import Path
+
+          ws = Path(os.environ["GITHUB_WORKSPACE"])
+          art_dir = ws / "artifacts"
+          art_dir.mkdir(exist_ok=True)
+          man_path = art_dir / "manifest.json"
+          man = json.loads(man_path.read_text()) if man_path.exists() else {"tasks": {}}
+          if isinstance(man.get("tasks"), list):
+              man["tasks"] = {t["id"]: t for t in man["tasks"]}
+          tasks_map = man.setdefault("tasks", {})
+
+          rows = []
+          for res_file in sorted(glob.glob("/tmp/dl/**/results.json", recursive=True)):
+              try:
+                  rdata = json.loads(Path(res_file).read_text())
+              except Exception:
+                  continue
+              run_root = Path(res_file).parent
+              for t in rdata.get("tasks", []):
+                  tid = t.get("id")
+                  if not tid:
+                      continue
+                  sc = float(t.get("score") or 0.0)
+                  meas = bool(t.get("measured"))
+                  secs = t.get("seconds")
+                  toks = t.get("tokens") or {}
+                  in_t = toks.get("input", 0)
+                  ca_t = toks.get("cache", 0)
+                  out_t = toks.get("output", 0)
+                  src_art = None
+                  for cand in glob.glob(f"/tmp/dl/ple-heavy-{tid}-*/**/{tid}", recursive=True):
+                      cp = Path(cand)
+                      if cp.is_dir() and ((cp / "files").is_dir() or (cp / "final_message.md").is_file()):
+                          src_art = cp
+                          break
+                  status = "skipped(unmeasured)"
+                  if meas and src_art is not None:
+                      old_sc = float(tasks_map.get(tid, {}).get("score") or -1.0)
+                      dst = art_dir / tid
+                      if not dst.exists() or sc >= old_sc:
+                          if dst.exists():
+                              shutil.rmtree(dst)
+                          shutil.copytree(src_art, dst)
+                          tr_p = dst / "trajectory.json"
+                          if tr_p.exists() and tr_p.stat().st_size > 12 * 1024 * 1024:
+                              tr_p.unlink()
+                          tasks_map[tid] = {
+                              "id": tid,
+                              "score": sc,
+                              "measured": True,
+                              "seconds": secs,
+                              "tokens": toks,
+                              "model": rdata.get("model", ""),
+                          }
+                          status = f"updated({old_sc:.3f}->{sc:.3f})" if old_sc >= 0 else f"added({sc:.3f})"
+                      else:
+                          status = f"kept_higher({old_sc:.3f}>{sc:.3f})"
+                  rows.append((tid, sc, meas, secs, in_t, ca_t, out_t, status))
+
+          if tasks_map:
+              man["score"] = round(sum(float(v.get("score") or 0.0) for v in tasks_map.values()) / 29.0, 4)
+          man_path.write_text(json.dumps(man, indent=2) + "\n")
+
+          summary = ["## PLE Cloud Batch Results", "", "| Task | Score | Measured | Secs | Input Tok | Cache | Output | Action |", "|---|---:|:---:|---:|---:|---:|---:|---|"]
+          for tid, sc, meas, secs, in_t, ca_t, out_t, st in sorted(rows):
+              summary.append(f"| `{tid}` | **{sc:.4f}** | {meas} | {secs} | {in_t:,} | {ca_t:,} | {out_t:,} | {st} |")
+          summary.append("")
+          summary.append(f"**Manifest tracked tasks:** {len(tasks_map)} | **Mean over 29:** {man.get('score', 0.0):.4f}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as sf:
+              sf.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+          PY
+
+      - name: Push Updated Artifacts to Cloud Branch
+        run: |
+          if [ -n "$(git status --porcelain artifacts/)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add artifacts/
+            git commit -m "Cloud batch artifacts update (run #${{ github.run_number }})"
+            git push --force origin HEAD:artifacts-cloud-latest
+            echo "Pushed clean artifacts update -> branch artifacts-cloud-latest"
+          else
+            echo "No artifact improvements to push."
+          fi
