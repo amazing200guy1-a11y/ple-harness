@@ -57,7 +57,7 @@ WRAP_UP = {
 }
 RESULT_CHARS = 16_000
 COMPACT_KEEP_CHARS = 1400
-MAX_NUDGES = 3
+MAX_NUDGES = 5
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 _IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
 COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "20000"))
@@ -75,7 +75,7 @@ CONTEXT_FULL = re.compile(
 PLAN_SHARE = 0.10
 CHECK_SHARE = 0.22
 MIN_STEP_SEC = 25
-MAX_FIX_ROUNDS = 2
+MAX_FIX_ROUNDS = 3
 MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 45
 MAX_FIX_TURNS = 16
@@ -288,6 +288,7 @@ def _audit_doc_text(raw_txt, kind, loc, errors, checked, min_chars=280):
         checked.append(f"{kind} valid ({len(clean)} chars): {loc}")
 
 EXPECTED_DELIVERABLES = __EXPECTED_DELIVERABLES__
+TASK_ROOT = __TASK_ROOT__
 errors = []
 checked = []
 
@@ -298,7 +299,7 @@ if os.path.exists("/tmp/preflight_snapshot.json"):
     except Exception:
         pass
 
-search_roots = list(dict.fromkeys([os.getcwd(), "/app/files", "/filesystem", "/app/output"]))
+search_roots = list(dict.fromkeys([p for p in (TASK_ROOT, os.getcwd(), "/app/files", "/filesystem", "/app/output") if p]))
 all_files_on_disk = []
 output_files = []
 created_deliverables = []
@@ -457,81 +458,90 @@ if ifc_files:
         if "IFCBUILDING" not in txt_head.upper():
             errors.append(f"IFC missing IfcBuilding entities (starter/incomplete file): {fp}")
     try:
-        import ifcopenshell, ifcopenshell.validate
+        import ifcopenshell
+        has_validate = False
+        try:
+            import ifcopenshell.validate as _ifc_val
+            has_validate = hasattr(_ifc_val, "validate")
+        except Exception:
+            _ifc_val = None
         for fp in ifc_files:
             if os.path.getsize(fp) == 0:
                 continue
-            m = ifcopenshell.open(fp)
-            if hasattr(ifcopenshell.validate, "json_logger"):
-                logger = ifcopenshell.validate.json_logger()
-                try:
-                    ifcopenshell.validate.validate(m, logger, express_rules=True)
-                except TypeError:
-                    ifcopenshell.validate.validate(m, logger)
-                stmts = getattr(logger, "statements", [])
+            if has_validate:
+                m = ifcopenshell.open(fp)
+                if hasattr(_ifc_val, "json_logger"):
+                    logger = _ifc_val.json_logger()
+                    try:
+                        _ifc_val.validate(m, logger, express_rules=True)
+                    except TypeError:
+                        _ifc_val.validate(m, logger)
+                    stmts = getattr(logger, "statements", [])
+                else:
+                    stmts = []
+                    class _L:
+                        def error(self, msg, *a): stmts.append(msg % a if a else str(msg))
+                        def warning(self, *a): pass
+                    try:
+                        _ifc_val.validate(m, _L(), express_rules=True)
+                    except TypeError:
+                        _ifc_val.validate(m, _L())
+                if stmts:
+                    msgs = [str(s.get("message", s) if isinstance(s, dict) else s)[:220] for s in stmts[:6]]
+                    errors.append(f"IFC schema violations ({len(stmts)}) in {fp}: " + " | ".join(msgs))
+                    continue
             else:
-                stmts = []
-                class _L:
-                    def error(self, msg, *a): stmts.append(msg % a if a else str(msg))
-                    def warning(self, *a): pass
-                try:
-                    ifcopenshell.validate.validate(m, _L(), express_rules=True)
-                except TypeError:
-                    ifcopenshell.validate.validate(m, _L())
-            if stmts:
-                msgs = [str(s.get("message", s) if isinstance(s, dict) else s)[:220] for s in stmts[:6]]
-                errors.append(f"IFC schema violations ({len(stmts)}) in {fp}: " + " | ".join(msgs))
-            else:
-                prods = m.by_type("IfcProduct")
-                for prj in m.by_type("IfcProject"):
-                    if not getattr(prj, "RepresentationContexts", None):
-                        errors.append(f"IfcProject missing RepresentationContexts in {fp}")
-                checked.append(f"ifcopenshell.validate PASS ({len(prods)} IfcProducts): {fp}")
-                try:
-                    import ifcopenshell.geom, numpy as _np_ifc
-                    gset = ifcopenshell.geom.settings()
-                    gset.set(gset.USE_WORLD_COORDS, True)
-                    geom_bad, geom_ok = [], 0
-                    z_offset_bugs = []
-                    for pr in prods:
-                        if getattr(pr, "Representation", None):
-                            try:
-                                shp = ifcopenshell.geom.create_shape(gset, pr)
-                                geom_ok += 1
-                                if pr.is_a() in ("IfcFurniture", "IfcColumn") and len(z_offset_bugs) < 4:
-                                    vs = _np_ifc.array(shp.geometry.verts, dtype=float).reshape(-1, 3)
-                                    if len(vs):
-                                        z0, z1 = float(vs[:, 2].min()), float(vs[:, 2].max())
-                                        zh = z1 - z0
-                                        if zh > 0.5 and z0 > 0.35 and abs(z0 - 0.5 * zh) < 0.08:
-                                            z_offset_bugs.append(f"{getattr(pr,'Name',pr.is_a())}[z={z0:.2f}..{z1:.2f}m]")
-                            except Exception as gex:
-                                if len(geom_bad) < 5:
-                                    geom_bad.append(f"{getattr(pr,'Name',pr.is_a())}:{str(gex)[:90]}")
-                    if geom_bad:
-                        errors.append(f"IFC geometry/tessellation FAILED ({len(geom_bad)}+ products in {fp}): " + " | ".join(geom_bad))
-                    elif z_offset_bugs:
-                        errors.append(
-                            f"IFC H/2 extrusion Z-offset bug in {fp} ({', '.join(z_offset_bugs)}): "
-                            "ExtrudedAreaSolid extrudes [0, +H] from ObjectPlacement Z — set ObjectPlacement Z=0 (bottom) so racks/columns sit on floor!"
-                        )
-                    elif geom_ok:
-                        checked.append(f"ifcopenshell.geom tessellation & Z-datum PASS ({geom_ok} shapes): {fp}")
-                except Exception:
-                    pass
-                # Validate JSON payloads embedded in IFC properties/descriptions
-                json_bad = []
-                for psv in m.by_type("IfcPropertySingleValue"):
-                    nv = getattr(getattr(psv, "NominalValue", None), "wrappedValue", None)
-                    if isinstance(nv, str):
-                        s = nv.strip()
-                        if (s.startswith("{") and "}" in s) or (s.startswith("[") and "]" in s) or s.startswith("{"):
-                            try:
-                                json.loads(s)
-                            except Exception as jex:
-                                json_bad.append(f"{getattr(psv, 'Name', '?')}: {jex}")
-                if json_bad:
-                    errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
+                m = ifcopenshell.open(fp)
+            prods = m.by_type("IfcProduct")
+            for prj in m.by_type("IfcProject"):
+                if not getattr(prj, "RepresentationContexts", None):
+                    errors.append(f"IfcProject missing RepresentationContexts in {fp}")
+            checked.append(f"ifcopenshell PASS ({len(prods)} IfcProducts): {fp}")
+            try:
+                import ifcopenshell.geom, numpy as _np_ifc
+                gset = ifcopenshell.geom.settings()
+                gset.set(gset.USE_WORLD_COORDS, True)
+                geom_bad, geom_ok = [], 0
+                z_offset_bugs = []
+                for pr in prods:
+                    if getattr(pr, "Representation", None):
+                        try:
+                            shp = ifcopenshell.geom.create_shape(gset, pr)
+                            geom_ok += 1
+                            if pr.is_a() in ("IfcFurniture", "IfcColumn") and len(z_offset_bugs) < 4:
+                                vs = _np_ifc.array(shp.geometry.verts, dtype=float).reshape(-1, 3)
+                                if len(vs):
+                                    z0, z1 = float(vs[:, 2].min()), float(vs[:, 2].max())
+                                    zh = z1 - z0
+                                    if zh > 0.5 and z0 > 0.35 and abs(z0 - 0.5 * zh) < 0.08:
+                                        z_offset_bugs.append(f"{getattr(pr,'Name',pr.is_a())}[z={z0:.2f}..{z1:.2f}m]")
+                        except Exception as gex:
+                            if len(geom_bad) < 5:
+                                geom_bad.append(f"{getattr(pr,'Name',pr.is_a())}:{str(gex)[:90]}")
+                if geom_bad:
+                    errors.append(f"IFC geometry/tessellation FAILED ({len(geom_bad)}+ products in {fp}): " + " | ".join(geom_bad))
+                elif z_offset_bugs:
+                    errors.append(
+                        f"IFC H/2 extrusion Z-offset bug in {fp} ({', '.join(z_offset_bugs)}): "
+                        "ExtrudedAreaSolid extrudes [0, +H] from ObjectPlacement Z — set ObjectPlacement Z=0 (bottom) so racks/columns sit on floor!"
+                    )
+                elif geom_ok:
+                    checked.append(f"ifcopenshell.geom tessellation & Z-datum PASS ({geom_ok} shapes): {fp}")
+            except Exception:
+                pass
+            # Validate JSON payloads embedded in IFC properties/descriptions
+            json_bad = []
+            for psv in m.by_type("IfcPropertySingleValue"):
+                nv = getattr(getattr(psv, "NominalValue", None), "wrappedValue", None)
+                if isinstance(nv, str):
+                    s = nv.strip()
+                    if (s.startswith("{") and "}" in s) or (s.startswith("[") and "]" in s) or s.startswith("{"):
+                        try:
+                            json.loads(s)
+                        except Exception as jex:
+                            json_bad.append(f"{getattr(psv, 'Name', '?')}: {jex}")
+            if json_bad:
+                errors.append(f"Invalid JSON in IFC property ({fp}): " + " | ".join(json_bad[:4]))
     except ImportError:
         import sys as _sys_i; _sys_i.path.append("/tmp")
         import invariants as _inv_step
@@ -601,6 +611,8 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                                             errors.append(f"Missing template JSON key {pth}.{tk} in {zn}")
                                                         elif isinstance(tv, dict):
                                                             _chk_tpl(tv, act_node[tk], f"{pth}.{tk}")
+                                                        elif isinstance(tv, list) and len(tv) > 0 and isinstance(act_node[tk], list) and len(act_node[tk]) == 0:
+                                                            errors.append(f"Empty required list {pth}.{tk} in {zn} — populate every real project entry!")
                                             _chk_tpl(tobj, jobj, os.path.basename(zn))
                                         except Exception:
                                             pass
@@ -675,8 +687,11 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                         BAD_CELLS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!")
                         bad_zip_cells = []
                         col_shifts = []
+                        empty_sheets = []
                         for sn in wb.sheetnames:
-                            rows_sn = list(wb[sn].iter_rows(values_only=True))
+                            rows_sn = [r for r in wb[sn].iter_rows(values_only=True) if any(c is not None and str(c).strip() != "" for c in r)]
+                            if len(rows_sn) <= 1 and len(wb.sheetnames) > 1:
+                                empty_sheets.append(sn)
                             hdr_cols = 0
                             if rows_sn:
                                 hdr_row = rows_sn[0]
@@ -695,6 +710,8 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                                 if len(bad_zip_cells) >= 6: break
                         if col_shifts:
                             errors.append(f"Excel column-shift mismatch ({col_shifts[0]}) — align every row cleanly to the header columns!")
+                        if empty_sheets:
+                            errors.append(f"Empty Excel sheet(s) with header-only/0 data rows in {zn}: {empty_sheets[:5]} — populate all calculated records!")
                         if "OffDesign" in wb.sheetnames and "WaterBalance" in wb.sheetnames:
                             od_rows = list(wb["OffDesign"].iter_rows(values_only=True))
                             wb_rows = list(wb["WaterBalance"].iter_rows(values_only=True))
@@ -1313,6 +1330,7 @@ async def run_agent(
       text = (turn.get("content") or "").strip()
       premature = final and (
           truncated
+          or not ctx.wrote_code_or_deliv
           or len(text) < 280
           or any(
               k in text.lower()[:250]
@@ -1397,7 +1415,11 @@ async def solve(session: taskbridge.Session) -> str:
   if m_root:
     ctx.task_root = m_root.group(1)
   expected_deliverables = extract_expected_deliverables(session.instruction)
-  postflight_script = POSTFLIGHT_PY.replace("__EXPECTED_DELIVERABLES__", repr(expected_deliverables))
+  postflight_script = (
+      POSTFLIGHT_PY
+      .replace("__EXPECTED_DELIVERABLES__", repr(expected_deliverables))
+      .replace("__TASK_ROOT__", repr(ctx.task_root))
+  )
 
   total = session.time_left()
   until = lambda share: 0.0 if total is None else total * share

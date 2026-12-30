@@ -210,7 +210,7 @@ class EngineeringInvariantsTests(unittest.TestCase):
         for sc, rep in (("PREFLIGHT_PY", None), ("POSTFLIGHT_PY", "[]")):
             m = re.search(rf'{sc} = r"""(.*?)"""', src, re.S)
             self.assertIsNotNone(m, f"Missing {sc}")
-            code = m.group(1).replace("__EXPECTED_DELIVERABLES__", rep) if rep else m.group(1)
+            code = m.group(1).replace("__EXPECTED_DELIVERABLES__", rep).replace("__TASK_ROOT__", "'/app'") if rep else m.group(1)
             ast.parse(code)
 
     def test_invariant_13_step_guid_and_placeholder_guards(self):
@@ -291,8 +291,11 @@ class EngineeringInvariantsTests(unittest.TestCase):
         m = re.search(r'POSTFLIGHT_PY = r"""(.*?)"""', src, re.S)
         self.assertIsNotNone(m)
         pf = m.group(1)
-        ast.parse(pf.replace("__EXPECTED_DELIVERABLES__", "[]"))
+        ast.parse(pf.replace("__EXPECTED_DELIVERABLES__", "[]").replace("__TASK_ROOT__", "'/app'"))
         self.assertIn("IFC H/2 extrusion Z-offset bug", pf)
+        self.assertIn("Empty Excel sheet(s)", pf)
+        self.assertIn("Empty required list", pf)
+        self.assertIn("TASK_ROOT = __TASK_ROOT__", pf)
         self.assertIn("WaterBalance unit bug", pf)
         self.assertIn("Excel column-shift mismatch", pf)
         self.assertIn("Missing template JSON key", pf)

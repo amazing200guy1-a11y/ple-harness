@@ -40,13 +40,13 @@
     },
     "wind-diaphragm-shear": {
       "id": "wind-diaphragm-shear",
-      "score": 0.003175,
+      "score": 0.022222,
       "measured": true,
-      "seconds": 2210,
+      "seconds": 1429,
       "tokens": {
-        "input": 2179257,
-        "cache": 1400528,
-        "output": 90131
+        "input": 1935830,
+        "cache": 1357168,
+        "output": 99634
       },
       "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     },
@@ -171,18 +171,16 @@
       "skipped": []
     },
     "division-26-specifications": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-132048",
-      "trial": "division-26-specifications__EZmPgW7",
-      "ended": "ok",
-      "reward": 0.0,
-      "tree": "b73d17bcf5c51c0b58b81aedd94ca37750b8b09b251983bdf950c695643ac255",
-      "files": {
-        "filesystem/final_batch4__electrical_task8_electrical_specs__blind/output/submission.zip": "7319732557787c65c9b9d94c77748389f31aeeb7"
+      "id": "division-26-specifications",
+      "score": 0.068211,
+      "measured": true,
+      "seconds": 1099,
+      "tokens": {
+        "input": 3910931,
+        "cache": 2970160,
+        "output": 80044
       },
-      "final_message": "b292cdbf48fdf8f76ddb5a19fe6d3143bfd7f8a4",
-      "deleted": [],
-      "skipped": []
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     },
     "mv-conveyance-study": {
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
@@ -241,19 +239,16 @@
       "skipped": []
     },
     "foundation-strategy": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-150157",
-      "trial": "foundation-strategy__QUg2azY",
-      "ended": "ok",
-      "reward": 0.0,
-      "tree": "6d9f03b17c11cc1c45aeecbef3c8f5d9baa0fb68972544eb3c05d62c9c1783eb",
-      "files": {
-        "filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "f00c726469bf4c903cac644f20f9d1dfd2d096e3",
-        "filesystem/filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "9651a3da992cd36479c28d582465ce77da6cf3b2"
+      "id": "foundation-strategy",
+      "score": 0.0625,
+      "measured": true,
+      "seconds": 1322,
+      "tokens": {
+        "input": 2955543,
+        "cache": 2081280,
+        "output": 92385
       },
-      "final_message": "0611f4ebea24f904b447b46c4b43bc33c22f6a76",
-      "deleted": [],
-      "skipped": []
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     },
     "emergency-spillway-check": {
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
@@ -360,5 +355,5 @@
       "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     }
   },
-  "score": 0.0613
+  "score": 0.0665
 }
