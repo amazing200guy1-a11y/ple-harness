@@ -1,25 +1,26 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-28T15:15:27Z",
+  "created": "2026-12-30T14:17:05Z",
   "harness": {
     "name": "first-principles-ple",
-    "model_api": "gemini/gemini-3.1-flash-lite-preview",
-    "tree": "6d9f03b17c11cc1c45aeecbef3c8f5d9baa0fb68972544eb3c05d62c9c1783eb",
+    "model_api": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "tree": "848dc47a32c226d66a4520dbd6dcdec1a9844bb26314dce08c8ec4cce71c5598",
     "files": {
       ".github/workflows/ci.yml": "100644 869545ad99a783b5f0dec22a8531c37a9980bbae",
+      ".github/workflows/run_heavy.yml": "100644 36a5c56f91816b113c17fd2fb32e6d3f4f68439e",
       ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
       "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
-      "README.md": "100644 7eebcb3c6d6996df6db196a5739832d45299cd7d",
-      "ep_formulas.py": "100644 ebf8d4b34495c6bd5fbea929f089142a2b41527f",
-      "invariants.py": "100644 f5f3ebaa8d2e79485aea94fd9b47e5f875370ac8",
+      "README.md": "100644 15af5b0c279cc92b7bbb16755e950be5cb08ed06",
+      "ep_formulas.py": "100644 4f099bd2d8671b02d9f511c62398b15ca975f006",
+      "invariants.py": "100644 72446c85879e991275044883276a4d80fb3568a6",
       "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
-      "serve.py": "100644 19b67d04404667ffd2c16045da385fc254b6986e",
-      "submission.yaml": "100644 e271fc482d289efbe104442b35377aa74ecb08d8",
+      "serve.py": "100644 6ac6cf2e498c36b1ae4ccb7c39ef8e6bd97fcaa0",
+      "submission.yaml": "100644 f164e237762eda04e7ead2aa6fb257ed2011eeed",
       "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40",
-      "tests/test_invariants.py": "100644 4a8fcabbec11d59022f7b24e632934508d128a15"
+      "tests/test_invariants.py": "100644 5654c43ad2772d4af287beaee3002f56ca2a4c66"
     },
-    "commit": "2f4ecfe29742f85783a5484abc52757505f03440",
+    "commit": "582b3c59eead83780b09878808eb2fb20f132e90",
     "dirty": true
   },
   "tasks": {
@@ -227,20 +228,6 @@
       "deleted": [],
       "skipped": []
     },
-    "data-center-site-model": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-142912",
-      "trial": "data-center-site-model__9UgtBhE",
-      "ended": "ok",
-      "reward": 0.0,
-      "tree": "6d9f03b17c11cc1c45aeecbef3c8f5d9baa0fb68972544eb3c05d62c9c1783eb",
-      "files": {
-        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "572f6a933c447e4ad91bac9f0a7bffdf51c79ea7"
-      },
-      "final_message": "5f02389846df2d2af6fc949e63fadda2470e1a26",
-      "deleted": [],
-      "skipped": []
-    },
     "data-hall-mep-routing-offset": {
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "first-principles-ple-20261228-142912",
@@ -256,12 +243,12 @@
       "skipped": []
     },
     "foundation-strategy": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "first-principles-ple-20261228-150157",
       "trial": "foundation-strategy__QUg2azY",
       "ended": "ok",
       "reward": 0.0,
       "tree": "6d9f03b17c11cc1c45aeecbef3c8f5d9baa0fb68972544eb3c05d62c9c1783eb",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "f00c726469bf4c903cac644f20f9d1dfd2d096e3",
         "filesystem/filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "9651a3da992cd36479c28d582465ce77da6cf3b2"
@@ -271,12 +258,12 @@
       "skipped": []
     },
     "emergency-spillway-check": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "first-principles-ple-20261229-153121",
       "trial": "emergency-spillway-check__82PnHb8",
       "ended": "ok",
       "reward": 0.351351,
       "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "7db916e4ef73fd7f4fbfcddf7b2748381893e34b"
       },
@@ -285,12 +272,12 @@
       "skipped": []
     },
     "fill-compaction-acceptance": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "first-principles-ple-20261229-153130",
       "trial": "fill-compaction-acceptance__pWC6Z6p",
       "ended": "ok",
       "reward": 1.0,
       "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/Thelbridge_Materials_Acceptance_Fill_Compaction_2026-0708.docx": "f23b86556ea574a0a27c3b3abaa0ac023117f267"
       },
@@ -299,16 +286,30 @@
       "skipped": []
     },
     "shoring-design-verification": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "first-principles-ple-20261229-153129",
       "trial": "shoring-design-verification__8zNCh8b",
       "ended": "ok",
       "reward": 1.0,
       "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/Thelbridge_Verification_Memo_Item048_BlockB.docx": "0213f9deed294c826a97908054583f9957c7911a"
       },
       "final_message": "2bf52f0617b70f350857fb9d1339ab16d1f64758",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-center-site-model": {
+      "run": "first-principles-ple-20261230-133733",
+      "trial": "data-center-site-model__aHBPBy8",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "848dc47a32c226d66a4520dbd6dcdec1a9844bb26314dce08c8ec4cce71c5598",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "f8035127fd7032b7ee811013fcbc12942f77bd3b"
+      },
+      "final_message": "61215de2e33cf5dba70316c43abe23be8f835f88",
       "deleted": [],
       "skipped": []
     }
