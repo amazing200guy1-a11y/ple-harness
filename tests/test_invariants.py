@@ -281,6 +281,9 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertIn("_audit_doc_text(ptxt", m.group(1))
         self.assertIn("_audit_doc_text(txt_body", m.group(1))
+        self.assertIn("HARD STOP (Turn >= 22", src)
+        self.assertIn("mcp_calls_count == 0", src)
+        self.assertIn("NO DOUBLE-TRANSLATION", src)
 
 
 if __name__ == "__main__":

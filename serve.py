@@ -430,13 +430,15 @@ for fp in list(output_files):
         except Exception:
             pass
 
-# 1. Validate Python solution scripts (compile + test run if solution.py)
+# 1. Validate Python solution scripts (compile + test run if solution.py from task root CWD)
 for fp in sorted(set(output_files)):
     if fp.endswith(".py") and os.path.basename(fp) == "solution.py":
         try:
             py_compile.compile(fp, doraise=True)
             checked.append(f"py_compile OK: {fp}")
-            res = subprocess.run(["python3", fp, "/tmp/postflight_test.ifc"], cwd=os.path.dirname(fp) or ".", capture_output=True, text=True, timeout=30)
+            parent_dir = os.path.dirname(fp) or "."
+            task_cwd = os.path.dirname(parent_dir) if os.path.basename(parent_dir) in ("output", "submission") else parent_dir
+            res = subprocess.run(["python3", fp, "/tmp/postflight_test.ifc"], cwd=task_cwd or ".", capture_output=True, text=True, timeout=45)
             if res.returncode != 0:
                 errors.append(f"Running {fp} /tmp/postflight_test.ifc exited {res.returncode}: {(res.stderr or res.stdout)[-800:]}")
             elif os.path.exists("/tmp/postflight_test.ifc"):
@@ -684,13 +686,13 @@ Do NOT browse files one-by-one! If key files are missing from `AUTO PROJECT DIGE
 
 WORKER = """You are an expert licensed engineer executing a task in a Linux container with no internet access (bash starts in {workdir}; always `cd` to `task_root` from Preflight first).
 Strict Rules:
-1. ZERO WASTED FILE TURNS, ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. NEVER run repeated single-page `doc[i]` or single-file `read_file` turns! Read untouched subfolders in 1 `batch_read` or 1 compound bash script. For ANY multi-page PDF (drawings/schedules/specs), extract ALL pages (`for i, p in enumerate(doc): ...`) in ONE single Python pass (writing full text to `/tmp/pdf_dump.txt` and searching/printing every matching sheet, continuation page, General Notes, and Structure/Detail Schedule — never skipping pages via `| head` or partial page lists!). Render dense vector/diagram sheets at `180-220 DPI` only when needed and inspect with `read_image`.
+1. ZERO WASTED FILE TURNS, MANDATORY MCP SWEEP & ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. If ANY MCP server tools exist (email/Roundcube, Nextcloud, OpenProject, Wiki, Calendar), call their read/list/search tools in Turns 1–2 BEFORE locking any quantities — RFIs and late addenda often live in MCP! NEVER run repeated single-page `doc[i]` or single-file `read_file` turns! Read untouched subfolders in 1 `batch_read` or 1 compound bash script. For ANY multi-page PDF (drawings/schedules/specs), extract ALL pages (`for i, p in enumerate(doc): ...`) in ONE single Python pass (writing full text to `/tmp/pdf_dump.txt` and searching/printing every matching sheet, continuation page, General Notes, and Structure/Detail Schedule — never skipping pages via `| head` or partial page lists!). Render dense vector/diagram sheets at `180-220 DPI` only when needed and inspect with `read_image`.
 2. GROUND TRUTH, AS-BUILT SUPREMACY & DEEP RECONCILIATION: Extract every dimension, invert/elevation, load, depth/size threshold surcharge, note, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings! If an audit or check initially appears to say "0 changes / everything matches", STOP and assume you missed a sheet continuation, structure schedule, note, surcharge item, or omitted element — re-check all plan pages, notes, and schedules systematically!
 3. EXACT TEMPLATES, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). NEVER invent your own format or write placeholder CSVs! For `constraint_register` (`.xlsx` or `.csv`), sweep EVERY subfolder (`criteria/`, `owner/`, `specs/`, `site/`, `vendor/`, `procurement/`, `water/`, `correspondence/`) so EVERY distinct governing clause & numeric limit has a verified row (`30–45` unique verified rows target, `>= 22` hard minimum, zero duplicates, zero guessed values).
 4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER solve 2D/3D site packing, routing, or multi-constraint coordinate math mentally in prose — immediately save a persistent Python solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py` via `bash`. Write a complete working first version of EVERY required file on disk by Turn 12, then refine & verify.
    - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` (via `reportlab`/`weasyprint`/`libreoffice --headless --convert-to pdf` or `pymupdf` PDF writer) / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
    - CLEAN RELATIVE ZIPs, ZERO PLACEHOLDERS & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER leave `"TBD"`, `"TODO"`, `"placeholder"`, `0`-filled JSON objects, `1-2` row toy CSVs, `<300 B` stub `design_basis.md`/`MOP.md` files, or cloned/identical files across buildings/systems!
-5. VALID IFCs ALWAYS: Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), pass all required non-optional attributes (e.g. `WorldCoordinateSystem=axis3d` on `IfcGeometricRepresentationContext`, non-empty `HasProperties` on `IfcPropertySet`, valid `Units` + `RepresentationContexts` on `IfcProject`), and run `ifcopenshell.validate.validate(model, json_logger(), express_rules=True)` until `0` errors remain. If `ifcopenshell` is NOT installed, generate VALID 22-character Base64 `IfcGloballyUniqueId` strings (`[0-3][0-9A-Za-z_$]{{21}}` — NEVER `'id_DH_P1'` or `'pset_networks'`), `#` before EVERY entity ref like `(#2,#3,#1)`, `IFCAXIS2PLACEMENT3D` with NO underscores, `*` for derived attributes, and zero dangling `#ID` refs!
+5. VALID IFCs ALWAYS (NO DOUBLE-TRANSLATION): NEVER pass non-zero coordinates to BOTH `ObjectPlacement` AND `ExtrudedAreaSolid.Position` (keep profile/extrusion centered at local `(0,0,0)` when `ObjectPlacement` positions the element, and assert every product stays inside `HALL_W x HALL_D x CLEAR_H`!). Use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit` (NEVER raw `IfcMeasureWithUnit` in `IfcUnitAssignment.Units`), pass all required non-optional attributes (e.g. `WorldCoordinateSystem=axis3d` on `IfcGeometricRepresentationContext`, non-empty `HasProperties` on `IfcPropertySet`, valid `Units` + `RepresentationContexts` on `IfcProject`), and run `ifcopenshell.validate.validate(model, json_logger(), express_rules=True)` until `0` errors remain. If `ifcopenshell` is NOT installed, generate VALID 22-character Base64 `IfcGloballyUniqueId` strings (`[0-3][0-9A-Za-z_$]{{21}}` — NEVER `'id_DH_P1'` or `'pset_networks'`), `#` before EVERY entity ref like `(#2,#3,#1)`, `IFCAXIS2PLACEMENT3D` with NO underscores, `*` for derived attributes, and zero dangling `#ID` refs!
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
 VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
@@ -799,6 +801,8 @@ class HarnessContext:
     self.direct_mcp_tools: list[dict[str, Any]] = []
     self.mcp_prompt = ""
     self.pending_images: list[tuple[str, str, str]] = []
+    self.wrote_code_or_deliv = False
+    self.mcp_calls_count = 0
 
   async def inject_formulas(self) -> None:
     for fname in ("ep_formulas.py", "invariants.py"):
@@ -993,6 +997,8 @@ class HarnessContext:
         return clip(f"OK: loaded image {args['path']} ({len(data)} bytes, {mime}). Inspect the attached image below.{extra}")
       if name == "write_file":
         await self.session.write_file(self.resolve_path(args["path"]), args["content"])
+        if any(args["path"].lower().endswith(ext) for ext in (".py", ".zip", ".ifc", ".docx", ".pdf", ".xlsx", ".json", ".csv", ".md")):
+          self.wrote_code_or_deliv = True
         return f"OK: wrote {len(args['content'])} bytes to {args['path']}"
       if name == "run_formula":
         import ep_formulas as ep
@@ -1023,9 +1029,11 @@ class HarnessContext:
         target = args["name"]
         if target not in self.mcp:
           return f"ERROR: unknown MCP tool {target}"
+        self.mcp_calls_count += 1
         srv, t = self.mcp[target]
         return clip(await srv.call(t["name"], json.loads(args.get("arguments_json") or "{}")))
       if name in self.mcp:
+        self.mcp_calls_count += 1
         srv, t = self.mcp[name]
         return clip(await srv.call(t["name"], args))
       return f"ERROR: unknown tool {name}"
@@ -1269,6 +1277,14 @@ async def run_agent(
             "DUPLICATE TOOL CALL BLOCKED: You already executed this exact command earlier. "
             "Do NOT repeat inspect/read commands — move straight to the next step and write/execute your Python solver script via `write_file` + `bash` right now."
         )
+      elif final and turns >= 22 and not ctx.wrote_code_or_deliv and (
+          fn_name == "read_file"
+          or (fn_name == "bash" and any(k in fn_args.lower() for k in ("fitz", "pymupdf", "pdfreader", "sed -n", "head -n")))
+      ):
+        res = (
+            "HARD STOP (Turn >= 22 with zero solver scripts written): STOP browsing PDFs/files page-by-page! "
+            "You already have the governing context. Immediately call `write_file` for `/tmp/build_solution.py` (or the deliverable) and run it via `bash` RIGHT NOW."
+        )
       else:
         res = await ctx.run_tool(call["function"])
       messages.append({"role": "tool", "tool_call_id": call["id"], "content": res})
@@ -1285,6 +1301,8 @@ async def run_agent(
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
+      if final and turns == 2 and ctx.mcp and ctx.mcp_calls_count == 0:
+        note += " [CRITICAL: Task has live MCP servers (email/docs/project/calendar) and 0 MCP calls made yet — check MCP tools NOW for hidden addenda/RFIs!]"
       if final and turns in (12, 20, 28, 35):
         note += f" [MILESTONE Turn {turns}: STOP single-page PDF browsing — write and run /tmp/build_solution.py to generate EVERY required deliverable file on disk NOW!]"
       if isinstance(messages[-1]["content"], list):

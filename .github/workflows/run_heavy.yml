@@ -9,6 +9,7 @@ on:
         default: "batch-civil"
         type: choice
         options:
+          - blitz-fixable-10
           - blitz-all-18
           - blitz-missing
           - blitz-remaining-low
@@ -63,6 +64,9 @@ jobs:
                 ;;
               blitz-remaining-low)
                 echo 'tasks=["eor-review-corrections","lv-cable-sizing","cooling-water-flush-plan","roof-deck-design","mv-conveyance-study","landscape-sheet-revision","frame-extension-method","fire-test-validation-memo"]' >> "$GITHUB_OUTPUT"
+                ;;
+              blitz-fixable-10)
+                echo 'tasks=["foundation-strategy","heat-rejection-life-cycle-cost","wind-diaphragm-shear","seismic-diaphragm-shear","data-hall-mep-routing","data-hall-mep-routing-offset","data-center-site-model","division-26-specifications","engineers-estimate-check","footing-settlement-verification"]' >> "$GITHUB_OUTPUT"
                 ;;
               blitz-all-18)
                 echo 'tasks=["data-center-site-model","data-hall-device-takeoff","data-hall-mep-routing","data-hall-mep-routing-offset","division-26-specifications","foundation-strategy","heat-rejection-life-cycle-cost","seismic-diaphragm-shear","wind-diaphragm-shear","engineers-estimate-check","footing-settlement-verification","solar-supplemental-review","solar-witness-test-package","fire-solve-convergence","les-mesh-resolution","pre-application-capacity-response","permission-to-operate-memo","backfeed-energization-reply"]' >> "$GITHUB_OUTPUT"
@@ -329,7 +333,10 @@ jobs:
                   if meas and src_art is not None:
                       old_sc = float(tasks_map.get(tid, {}).get("score") or -1.0)
                       dst = art_dir / tid
-                      if not dst.exists() or sc >= old_sc:
+                      new_has_files = (src_art / "files").is_dir() and any(p.is_file() for p in (src_art / "files").rglob("*"))
+                      old_has_files = (dst / "files").is_dir() and any(p.is_file() for p in (dst / "files").rglob("*"))
+                      should_take = (not dst.exists()) or (sc > old_sc) or (sc == old_sc and (new_has_files or not old_has_files))
+                      if should_take:
                           if dst.exists():
                               shutil.rmtree(dst)
                           shutil.copytree(src_art, dst)
@@ -346,7 +353,7 @@ jobs:
                           }
                           status = f"updated({old_sc:.3f}->{sc:.3f})" if old_sc >= 0 else f"added({sc:.3f})"
                       else:
-                          status = f"kept_higher({old_sc:.3f}>{sc:.3f})"
+                          status = f"kept_existing({old_sc:.3f},new={sc:.3f})"
                   rows.append((tid, sc, meas, secs, in_t, ca_t, out_t, status))
 
           if tasks_map:

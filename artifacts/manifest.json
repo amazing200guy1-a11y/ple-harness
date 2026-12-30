@@ -312,6 +312,54 @@
       "final_message": "61215de2e33cf5dba70316c43abe23be8f835f88",
       "deleted": [],
       "skipped": []
+    },
+    "fire-solve-convergence": {
+      "id": "fire-solve-convergence",
+      "score": 1.0,
+      "measured": true,
+      "seconds": 533,
+      "tokens": {
+        "input": 1443922,
+        "cache": 537664,
+        "output": 32886
+      },
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    },
+    "footing-settlement-verification": {
+      "id": "footing-settlement-verification",
+      "score": 0.467742,
+      "measured": true,
+      "seconds": 295,
+      "tokens": {
+        "input": 1003535,
+        "cache": 26016,
+        "output": 15102
+      },
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    },
+    "les-mesh-resolution": {
+      "id": "les-mesh-resolution",
+      "score": 0.219512,
+      "measured": true,
+      "seconds": 293,
+      "tokens": {
+        "input": 464585,
+        "cache": 125744,
+        "output": 14507
+      },
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
+    },
+    "engineers-estimate-check": {
+      "id": "engineers-estimate-check",
+      "score": 0.086957,
+      "measured": true,
+      "seconds": 187,
+      "tokens": {
+        "input": 530314,
+        "cache": 86720,
+        "output": 11875
+      },
+      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     }
   }
 }

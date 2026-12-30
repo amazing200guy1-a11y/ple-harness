@@ -1,24 +1,25 @@
-The Word note has been created and verified. Here's a summary of what it contains and where it lands:
+The Word note has been saved to `/filesystem/CFDME-2025-041_resolution_note_revA.docx` (38,957 bytes, valid .docx, 45 paragraphs).
 
-## Deliverable
-`/filesystem/CFDME-2025-041_resolution_note_revA.docx` — a short note for Marguerite Falk, PE, built entirely from documents already on the file server (nothing new run).
+Here's a summary of what the note puts in front of Marguerite:
 
-## Key answers in the note
+**Plume resolution index — where it lands**
+- **D*/dx = 7.5** (computed 3.76 / 0.5 = 7.52, reported as 7.5)
+- Cell size: **fine-grid background dx = 0.5 m**
+- Plume length scale: **D* = 3.76 m**, computed from Q = 30.1 MW over the 3.0 m fire-source front using D* = (Q / (rho_inf · cp · T_inf · sqrt(g)))^(2/5) with T_inf = 293.15 K (20 °C)
+- **Band is met:** QA Verification Standard requires D*/dx within 5–10; 7.5 is inside. Pope resolved-TKE = 84% > 80% minimum. PASS on both.
 
-**1. Plume resolution index — where it lands**
-- **D* = 3.76 m** (plume characteristic diameter, recomputed 3.74 m from Q = 30.1 MW at reference atmosphere)
-- **dx = 0.5 m** (fine-grid background cell size)
-- **D*/dx = 7.5** (reported; recomputed 7.49) — **inside the required 5–10 band ✓**
-- Pope resolved-TKE fraction = **84%** (≥ 80% minimum ✓)
+**What the resolution acceptance rests on**
+- Two file-server artifacts dated 10/09/2025 by Renata Ellsworth: `three_grid_study_outputs.txt` and the Phase 1 Report rev B summary table. Both restate dx = 0.5 m, D* = 3.76 m, D*/dx = 7.5, Pope TKE = 84%.
+- **No decision from Marguerite needed on the resolution basis itself** — it's already on the file server and internally consistent. Her authority is at overall sign-off (Item 10), held open pending Items 2, 3, 4, 5, 6, 7, 9.
 
-**2. What the acceptance rests on / Marguerite decision needed?**
-- Rests on QA Verification Standard rev 3 (§5–§6) and the scoping memo rev A she already concurred with (10/08/2025). **No decision needed from her** — closure is a documentation step (stating the basis in the report's Verification body per checklist Item 4).
+**Resolved-energy figure location**
+- **Yes — inside.** The 84% resolved-TKE was taken on the plume axis, inside the region the index describes (same fine-grid block, same region).
 
-**3. Resolved-energy figure / ambient representativeness / site effect**
-- The 84% Pope figure **was taken inside the region the index describes** (centreline probe at 0.75·D* above source — on the plume axis).
-- The ambient behind D* (293.15 K / 20 °C reference atmosphere) **does not represent the site** — site hot hours run 35–42 °C (308–315 K). Site conditions would reduce D* to ~3.64–3.67 m (index ~7.3), still inside the band, so the conclusion holds but the 3.76 m / 7.5 figure is a reference-atmosphere value.
+**Ambient values behind D* — site representativeness and site effect**
+- **Not site-representative:** T_inf = 20 °C vs. site design envelope of 35–42 °C (Avra Valley ALERT, 2015–2024).
+- **Site effect:** at fixed Q, raising T_inf to 35–42 °C reduces D* from 3.76 m to ~3.67–3.64 m, and D*/dx from 7.5 to ~7.3 — still in band, but the reported index isn't computed from site-representative conditions.
 
-**4. Can it close?**
-- **Yes — it can close** on the existing basis, provided the Verification section states the D*/dx and Pope basis per QA Verification Standard rev 3 §5–§6. If she wants one more step, a one-line verification statement in the report body settles it; no new simulation or mesh is required.
-
-The file is saved at `/filesystem/CFDME-2025-041_resolution_note_revA.docx` and ready for her review.
+**Can the item close?**
+- The resolution item **can close on file-server evidence** (in band, PASS).
+- But it **cannot be signed off as fully closed** while (1) the non-site ambient basis stands, and (2) Item 10 is gated on other open items.
+- **What settles it:** Marguerite confirms acceptance of the resolution basis as documented, and decides whether the non-site ambient basis needs a note or site-representative recomputation before releasing Item 10. **No new CFD run required** — both are documentation decisions on existing file-server content.
