@@ -21,9 +21,12 @@ on:
       agent_model:
         description: "Agent model (NVIDIA NIM avoids Gemini daily limits; Gemini still judges rubrics)"
         required: true
-        default: "nvidia-nemotron"
+        default: "nvidia-nemotron-550b"
         type: choice
         options:
+          - nvidia-nemotron-550b
+          - kimi-k3.1-pro
+          - glm-5.3-flash
           - nvidia-nemotron
           - gemini-flash-lite
       single_task:
@@ -176,7 +179,7 @@ jobs:
             exit 1
           fi
           AGENT_CHOICE="${{ inputs.agent_model }}"
-          if [ "$AGENT_CHOICE" = "nvidia-nemotron" ] && [ -z "${MODEL_API_KEY:-}" ]; then
+          if [ "$AGENT_CHOICE" != "gemini-flash-lite" ] && [ -z "${MODEL_API_KEY:-}" ]; then
             echo "ERROR: Add MODEL_API_KEY in GitHub Secrets, or select gemini-flash-lite!"
             exit 1
           fi
@@ -188,8 +191,14 @@ jobs:
           p = Path("/tmp/h/submission.yaml")
           choice = os.environ["AGENT_CHOICE"]
           ls = [l for l in p.read_text().splitlines() if not l.startswith("model_base_url:")]
-          if choice == "nvidia-nemotron":
-              rep = "model_api: openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b\nmodel_base_url: https://integrate.api.nvidia.com/v1"
+          nim_map = {
+              "nvidia-nemotron-550b": "nvidia/nemotron-3-ultra-550b-a55b",
+              "kimi-k3.1-pro": "moonshotai/kimi-k3.1-pro",
+              "glm-5.3-flash": "z-ai/glm-5.3-flash",
+              "nvidia-nemotron": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          }
+          if choice in nim_map:
+              rep = f"model_api: openai-compatible/{nim_map[choice]}\nmodel_base_url: https://integrate.api.nvidia.com/v1"
           else:
               rep = "model_api: gemini/gemini-3.1-flash-lite-preview"
           ls = [rep if l.startswith("model_api:") else l for l in ls]

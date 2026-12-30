@@ -48,7 +48,14 @@ import taskbridge
 
 MODEL = os.environ["MODEL_NAME"]
 _BASE_URL = (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
-_IS_NIM = "nvidia.com" in _BASE_URL or MODEL.lower().startswith(("nvidia/", "qwen/", "moonshotai/", "z-ai/", "minimaxai/"))
+_IS_NIM = "nvidia.com" in _BASE_URL or MODEL.lower().startswith(("nvidia/", "qwen/", "moonshotai/", "z-ai/", "minimaxai/", "stepfun-ai/"))
+_NIM_FALLBACKS = (
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "moonshotai/kimi-k3.1-pro",
+    "z-ai/glm-5.3-flash",
+    "qwen/qwen4-35b-a3b",
+)
+ACTIVE_MODEL = MODEL
 EFFORT = "" if _IS_NIM else (os.environ.get("REASONING_EFFORT") or "medium")
 WRAP_UP_SEC = 240
 WRAP_UP = {
@@ -1136,8 +1143,9 @@ async def ask_model(
     tools: list[dict[str, Any]],
     max_output_tokens: int = MAX_OUTPUT_TOKENS,
 ) -> dict[str, Any]:
+  global ACTIVE_MODEL
   kwargs: dict[str, Any] = {
-      "model": MODEL,
+      "model": ACTIVE_MODEL,
       "messages": marked(messages),
       "max_tokens": min(MAX_OUTPUT_TOKENS, max_output_tokens),
       "temperature": 0.1,
@@ -1151,9 +1159,10 @@ async def ask_model(
 
   timeout_retries = 0
   for attempt, wait in enumerate((*RETRY_WAITS, None)):
+    kwargs["model"] = ACTIVE_MODEL
     t0 = time.time()
     print(
-        f"[serve] call model={MODEL} msgs={len(messages)} tools={len(tools)}"
+        f"[serve] call model={ACTIVE_MODEL} msgs={len(messages)} tools={len(tools)}"
         f" max_tok={kwargs.get('max_tokens') or kwargs.get('max_completion_tokens')}"
         f" effort={kwargs.get('reasoning_effort', 'none')}",
         file=sys.stderr,
@@ -1168,7 +1177,7 @@ async def ask_model(
         out_tok = u.completion_tokens or 0
         details = getattr(u, "prompt_tokens_details", None)
         cached = getattr(details, "cached_tokens", 0) if details else 0
-        await session.usage(MODEL, in_tok, out_tok, cached or 0)
+        await session.usage(ACTIVE_MODEL, in_tok, out_tok, cached or 0)
         if in_tok > COMPACT_AT_TOKENS:
           compact_history(messages)
       msg_obj = resp.choices[0].message
@@ -1227,6 +1236,15 @@ async def ask_model(
         compact_history(messages, keep_recent=3)
         kwargs["messages"] = marked(messages)
         continue
+      raise
+    except openai.NotFoundError as exc:
+      if _IS_NIM:
+        nxt = next((cand for cand in _NIM_FALLBACKS if cand != ACTIVE_MODEL and _NIM_FALLBACKS.index(cand) >= (0 if ACTIVE_MODEL not in _NIM_FALLBACKS else _NIM_FALLBACKS.index(ACTIVE_MODEL) + 1)), None)
+        if nxt:
+          print(f"[serve] NIM 404 on {ACTIVE_MODEL} -> failover to {nxt}", file=sys.stderr, flush=True)
+          await session.log(f"NIM 404 on {ACTIVE_MODEL} -> switching to {nxt}")
+          ACTIVE_MODEL = nxt
+          continue
       raise
     except (
         openai.RateLimitError,
