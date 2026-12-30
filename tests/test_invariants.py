@@ -239,6 +239,16 @@ class EngineeringInvariantsTests(unittest.TestCase):
         )
         self.assertEqual(inv.validate_ifc_step_text(good_ifc), [])
 
+        comma_bad_ifc = (
+            "ISO-10303-21;\nDATA;\n"
+            "#1=IFCSIUNIT,*,.LENGTHUNIT.,$,.METRE.;\n"
+            "#11=IFCSITE,jKy6YbGQTfuGAnHYq4kxig,$,'SITE',$,$,$,$,$,$,$,$,$,$;\n"
+            "#26=IFCBUILDING,85MhP3B1To2Vrw3pQFNX3w,$,'DH_P1',$,$,$,#25,$,$,$;\n"
+            + pad + "\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+        comma_errs = inv.validate_ifc_step_text(comma_bad_ifc)
+        self.assertTrue(any("Malformed STEP entity" in e for e in comma_errs))
+
         ph_bad = inv.detect_placeholder_tokens("BP-2,EOR-2-001,R. Ostrander,HIGH,VALID,,Incorporated,TBD,INCORPORATED")
         self.assertEqual(len(ph_bad), 1)
         ph_ok = inv.detect_placeholder_tokens("BP-2,EOR-2-001,R. Ostrander,HIGH,VALID,,Incorporated,S-101; S-102,INCORPORATED")

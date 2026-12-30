@@ -254,12 +254,20 @@ def validate_ifc_step_text(raw_ifc: str) -> list[str]:
     defs: set[str] = set()
     parsed: list[tuple[str, str, str]] = []
     for ln in raw_ifc.splitlines():
-        m = re.match(r"^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);\s*$", ln.strip())
+        s_ln = ln.strip()
+        m = re.match(r"^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);\s*$", s_ln)
         if not m:
+            if s_ln.startswith("#") and "=" in s_ln:
+                errs.append(f"Malformed STEP entity (must be #ID=IFCTYPE(...);): {s_ln[:80]}")
+                if len(errs) >= 6:
+                    break
             continue
         eid, etype, args = m.group(1), m.group(2), m.group(3)
         defs.add(eid)
         parsed.append((eid, etype, args))
+    if not parsed:
+        errs.append("No valid #ID=IFCTYPE(...); STEP entities found in IFC.")
+        return errs[:6]
 
     for eid, etype, args in parsed:
         if "_" in etype:
