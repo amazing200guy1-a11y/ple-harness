@@ -9,6 +9,7 @@ on:
         default: "batch-civil"
         type: choice
         options:
+          - blitz-top5-roi
           - blitz-fixable-10
           - blitz-all-18
           - blitz-missing
@@ -67,6 +68,9 @@ jobs:
                 ;;
               blitz-remaining-low)
                 echo 'tasks=["eor-review-corrections","lv-cable-sizing","cooling-water-flush-plan","roof-deck-design","mv-conveyance-study","landscape-sheet-revision","frame-extension-method","fire-test-validation-memo"]' >> "$GITHUB_OUTPUT"
+                ;;
+              blitz-top5-roi)
+                echo 'tasks=["footing-settlement-verification","emergency-spillway-check","mv-conveyance-study","division-26-specifications","foundation-strategy"]' >> "$GITHUB_OUTPUT"
                 ;;
               blitz-fixable-10)
                 echo 'tasks=["foundation-strategy","heat-rejection-life-cycle-cost","wind-diaphragm-shear","seismic-diaphragm-shear","data-hall-mep-routing","data-hall-mep-routing-offset","data-center-site-model","division-26-specifications","engineers-estimate-check","footing-settlement-verification"]' >> "$GITHUB_OUTPUT"
