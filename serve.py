@@ -339,7 +339,7 @@ for r in search_roots:
                 new_or_modified.append(fp)
             if (is_changed and fn.lower().endswith(DELIV_EXTS)) or any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
                 output_files.append(fp)
-            if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip") or (is_changed and fn.lower().endswith((".pdf", ".docx", ".zip", ".ifc", ".xlsx"))):
+            if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip") or (is_changed and fn.lower().endswith((".pdf", ".docx", ".zip", ".ifc", ".xlsx", ".dxf", ".csv", ".json"))):
                 created_deliverables.append(fp)
 
 if not created_deliverables:
@@ -1137,6 +1137,10 @@ class HarnessContext:
       return f"ERROR: {exc}"
 
 
+class _RetryableResponseError(Exception):
+  """Raised when gateway returns 200 OK with empty/malformed choices."""
+
+
 def _next_nim_fallback(current: str) -> str | None:
   """Return the next untried NVIDIA NIM fallback model, if available."""
   if not _IS_NIM:
@@ -1184,11 +1188,14 @@ async def ask_model(
         in_tok = u.prompt_tokens or 0
         out_tok = u.completion_tokens or 0
         details = getattr(u, "prompt_tokens_details", None)
-        cached = getattr(details, "cached_tokens", 0) if details else 0
+        cached = (details.get("cached_tokens", 0) if isinstance(details, dict) else getattr(details, "cached_tokens", 0)) if details else 0
         await session.usage(ACTIVE_MODEL, in_tok, out_tok, cached or 0)
         if in_tok > COMPACT_AT_TOKENS:
           compact_history(messages)
-      msg_obj = resp.choices[0].message
+      choices = getattr(resp, "choices", None)
+      if not choices:
+        raise _RetryableResponseError("Model returned empty choices list")
+      msg_obj = choices[0].message
       finish = getattr(resp.choices[0], "finish_reason", None) or ""
       out = msg_obj.model_dump(exclude_none=True)
       raw_reasoning = out.get("reasoning_content") or out.get("reasoning") or ""
@@ -1260,6 +1267,7 @@ async def ask_model(
         openai.InternalServerError,
         openai.APIConnectionError,
         openai.APIStatusError,
+        _RetryableResponseError,
     ) as exc:
       is_timeout = isinstance(exc, (openai.APITimeoutError, asyncio.TimeoutError))
       if isinstance(exc, openai.APIStatusError) and not is_timeout and getattr(exc, "status_code", None) not in (413, 429, 500, 502, 503, 504):
@@ -1347,7 +1355,7 @@ async def run_agent(
     turns += 1
     try:
       turn = await ask_model(ctx.session, messages, tools, max_output_tokens=max_turn_tokens)
-    except (openai.APITimeoutError, asyncio.TimeoutError, openai.APIStatusError, RuntimeError) as exc:
+    except (openai.APIError, asyncio.TimeoutError, RuntimeError, _RetryableResponseError) as exc:
       if timeout_recoveries >= 2:
         if ctx.session.final_message:
           return ctx.session.final_message
@@ -1401,7 +1409,7 @@ async def run_agent(
     messages.append(turn)
     for call in calls:
       fn_name = call["function"]["name"]
-      fn_args = call["function"]["arguments"]
+      fn_args = call["function"].get("arguments") or "{}"
       await ctx.session.log(f"{fn_name} {fn_args[:160]}")
       sig = (fn_name, fn_args.strip())
       recent_sigs[sig] = recent_sigs.get(sig, 0) + 1
@@ -1475,14 +1483,23 @@ async def solve(session: taskbridge.Session) -> str:
       {"role": "system", "content": PLANNER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
       {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```"},
   ]
-  plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS, max_turn_tokens=6144)
+  try:
+    plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS, max_turn_tokens=6144)
+  except Exception as exc:
+    plan = f"(Planner skipped after {type(exc).__name__}; proceed directly from Task and Zero-Token Preflight.)"
   await session.log(f"PLAN:\n{plan[:1000]}")
 
   work_msgs = [
       {"role": "system", "content": WORKER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
       {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```\n\n## Ground-Truth Engineering Plan\n{plan}"},
   ]
-  summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True, max_turn_tokens=16384)
+  try:
+    summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True, max_turn_tokens=16384)
+  except Exception as exc:
+    if not (ctx.wrote_code_or_deliv or session.final_message):
+      raise
+    await session.log(f"WORKER interrupted ({type(exc).__name__}); running Post-Flight on saved deliverables.")
+    summary = session.final_message or "Completed engineering deliverables on disk prior to API error."
 
   for _ in range(MAX_FIX_ROUNDS):
     t_rem = session.time_left()

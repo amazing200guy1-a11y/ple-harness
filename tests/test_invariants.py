@@ -309,6 +309,8 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertIn("have total_pier_lf == 0", pf)
         self.assertIn('kwargs["reasoning_effort"] = "low"', src)
         self.assertIn("sc in (500, 502, 503, 504)", src)
+        self.assertIn("_RetryableResponseError", src)
+        self.assertIn("openai.APIError", src)
 
 
 if __name__ == "__main__":
