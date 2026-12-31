@@ -9,6 +9,8 @@ on:
         default: "batch-civil"
         type: choice
         options:
+          - blitz-vision-4
+          - blitz-zeros-5
           - blitz-top5-roi
           - blitz-fixable-10
           - blitz-all-18
@@ -69,6 +71,12 @@ jobs:
               blitz-remaining-low)
                 echo 'tasks=["eor-review-corrections","lv-cable-sizing","cooling-water-flush-plan","roof-deck-design","mv-conveyance-study","landscape-sheet-revision","frame-extension-method","fire-test-validation-memo"]' >> "$GITHUB_OUTPUT"
                 ;;
+              blitz-vision-4)
+                echo 'tasks=["data-hall-device-takeoff","data-hall-mep-routing","data-hall-mep-routing-offset","data-center-site-model"]' >> "$GITHUB_OUTPUT"
+                ;;
+              blitz-zeros-5)
+                echo 'tasks=["heat-rejection-life-cycle-cost","seismic-diaphragm-shear","wind-diaphragm-shear","les-mesh-resolution","roof-deck-design"]' >> "$GITHUB_OUTPUT"
+                ;;
               blitz-top5-roi)
                 echo 'tasks=["footing-settlement-verification","emergency-spillway-check","mv-conveyance-study","division-26-specifications","foundation-strategy"]' >> "$GITHUB_OUTPUT"
                 ;;
@@ -87,7 +95,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(inputs.mode == 'batch-electrical' && '2' || '5') }}
+      max-parallel: ${{ fromJSON((inputs.mode == 'batch-electrical' || inputs.agent_model == 'gemini-flash-lite') && '2' || '5') }}
       matrix:
         task: ${{ fromJSON(needs.plan.outputs.tasks) }}
     steps:
