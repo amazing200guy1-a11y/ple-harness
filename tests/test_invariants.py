@@ -328,6 +328,29 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertNotIn("compact_history(messages, keep_recent=6)", src)
         self.assertIn('"110000"', src)
 
+    def test_invariant_18_unevaluated_xlsx_formulas_and_edit_rerun_unblocked(self):
+        import io, pathlib
+        # Build minimal in-memory XLSX with 1 un-evaluated formula and 1 evaluated formula
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1">'
+                '<c r="A1"><f>SUM(B1:B5)</f></c>'
+                '<c r="A2"><f>SUM(C1:C5)</f><v>42.5</v></c>'
+                '</row></sheetData></worksheet>',
+            )
+        miss_n, samples = inv.count_unevaluated_xlsx_formulas(buf.getvalue())
+        self.assertEqual(miss_n, 1)
+        self.assertIn("sheet1.xml:A1=SUM(B1:B5)", samples[0])
+
+        src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
+        self.assertIn("count_unevaluated_xlsx_formulas", src)
+        self.assertIn("is_mutating_bash", src)
+        self.assertIn("SCALED:/tmp/_scaled_img.png", src)
+
 
 if __name__ == "__main__":
     unittest.main()

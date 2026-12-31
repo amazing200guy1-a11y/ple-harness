@@ -312,3 +312,33 @@ def detect_placeholder_tokens(text: str) -> list[str]:
             if len(hits) >= 4:
                 break
     return hits
+
+
+def count_unevaluated_xlsx_formulas(xlsx_bytes: bytes) -> tuple[int, list[str]]:
+    """Zero-dependency XML audit detecting Excel formula cells missing cached <v> values.
+
+    Python graders opening .xlsx with openpyxl(..., data_only=True) read un-evaluated
+    formula cells as None. Returns (missing_count, sample_cells).
+    """
+    import io
+    import xml.etree.ElementTree as ET
+
+    missing = 0
+    samples: list[str] = []
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    try:
+        with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as xf:
+            for nm in xf.namelist():
+                if nm.startswith("xl/worksheets/sheet") and nm.endswith(".xml"):
+                    root = ET.fromstring(xf.read(nm))
+                    for c in root.findall(".//s:c", ns):
+                        f = c.find("s:f", ns)
+                        if f is not None:
+                            v = c.find("s:v", ns)
+                            if v is None or v.text is None or not v.text.strip():
+                                missing += 1
+                                if len(samples) < 4:
+                                    samples.append(f"{nm.rsplit('/', 1)[-1]}:{c.attrib.get('r', '?')}={f.text or ''}")
+    except Exception:
+        return 0, []
+    return missing, samples

@@ -751,6 +751,10 @@ for fp in sorted(set(fp for fp in output_files if fp.lower().endswith(".zip") an
                             errors.append(f"Excel formula errors in ZIP {zn}: " + ", ".join(bad_zip_cells))
                         else:
                             checked.append(f"XLSX in ZIP (sheets={wb.sheetnames[:8]}): {zn}")
+                        if _inv and hasattr(_inv, "count_unevaluated_xlsx_formulas"):
+                            miss_f, miss_s = _inv.count_unevaluated_xlsx_formulas(raw_bytes)
+                            if miss_f > 0:
+                                errors.append(f"Un-evaluated Excel formulas in ZIP {zn} ({miss_f} cells have NO cached value, e.g. {miss_s[:3]}) — openpyxl formulas read as None under data_only=True! Recalculate with LibreOffice (`libreoffice --headless --convert-to xlsx`) or write computed numeric values directly.")
                 for (ext, _h), dup_names in hash_by_ext.items():
                     if len(dup_names) >= 2:
                         errors.append(f"Cloned/identical {ext} files inside ZIP ({fp}): {dup_names} — compute each building/system separately!")
@@ -784,6 +788,10 @@ if xlsx_files:
                 errors.append(f"Excel formula errors in {fp}: " + ", ".join(bad_hits))
             else:
                 checked.append(f"Excel clean ({len(wb.sheetnames)} sheets): {fp}")
+            if _inv and hasattr(_inv, "count_unevaluated_xlsx_formulas"):
+                miss_f, miss_s = _inv.count_unevaluated_xlsx_formulas(open(fp, "rb").read())
+                if miss_f > 0:
+                    errors.append(f"Un-evaluated Excel formulas in {fp} ({miss_f} cells have NO cached value, e.g. {miss_s[:3]}) — recalculate via LibreOffice or write computed numeric values!")
     except Exception as exc:
         errors.append(f"Excel audit error: {exc}")
 
@@ -802,7 +810,7 @@ Strict Rules:
 1. ZERO WASTED FILE TURNS, MANDATORY MCP SWEEP & ZERO BLIND SPOTS: Preflight already extracted `/tmp/project_digest.txt` and `/tmp/preflight_manifest.json`. If ANY MCP server tools exist (email/Roundcube, Nextcloud, OpenProject, Wiki, Calendar), call their read/list/search tools in Turns 1–2 BEFORE locking any quantities — RFIs and late addenda often live in MCP! NEVER run repeated single-page `doc[i]` or single-file `read_file` turns! Read untouched subfolders in 1 `batch_read` or 1 compound bash script. For ANY multi-page PDF (drawings/schedules/specs), extract ALL pages (`for i, p in enumerate(doc): ...`) in ONE single Python pass (writing full text to `/tmp/pdf_dump.txt` and searching/printing every matching sheet, continuation page, General Notes, and Structure/Detail Schedule — never skipping pages via `| head` or partial page lists!). Render dense vector/diagram sheets at `180-220 DPI` only when needed and inspect with `read_image`.
 2. GROUND TRUTH, AS-BUILT SUPREMACY & DEEP RECONCILIATION: Extract every dimension, invert/elevation, load, depth/size threshold surcharge, note, wind/seismic coefficient, boundary condition, and conflict resolution directly from governing documents. As-built 2026 IFC/scans and latest revisions override superseded drawings! If an audit or check initially appears to say "0 changes / everything matches", STOP and assume you missed a sheet continuation, structure schedule, note, surcharge item, or omitted element — re-check all plan pages, notes, and schedules systematically!
 3. EXACT TEMPLATES, GUIDE SPECS, CAD LAYERS & FULL CONSTRAINT REGISTERS: Match exact JSON keys, worksheets, column headers, key tokens (e.g. DXF `PLANT` key/value text format), and CAD layer conventions from the task spec, `templates/`, or `drawings/*.dxf` (`read_file` on `.dxf` extracts layers & sample text). If guide specification `.docx` files exist (e.g. `20_guide_specifications/`), NEVER rewrite specs from scratch — copy and edit the original UFGS `.docx` files keeping their full section numbering and boilerplate structure! NEVER insert extra shifted columns in `constraint_register.xlsx` (row width MUST equal header width!) and sweep EVERY subfolder so EVERY governing clause has a verified row (`30–45` target, `>= 22` min).
-4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER fill schedules/tables with fake constant numbers (`0.25`, `15`, `1000`) or solve 2D/3D packing/routing mentally in prose — immediately save a persistent solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py`. Verify EVERY design demand vs capacity (`capacity >= demand`), unit conversion (`kgal = sum(gpm * 60 * hours) / 1000`), and `IMPROVED` pier quantities (`> 0`).
+4. SINGLE-SCRIPT SOLVER, CLEAN PACKING & DELIVERABLE DISCIPLINE: Do NOT waste turns running repeated `sed -n` slices on criteria PDFs (search PDFs in ONE compound Python keyword-filter script!). NEVER fill schedules/tables with fake constant numbers (`0.25`, `15`, `1000`) or solve 2D/3D packing/routing mentally in prose — immediately save a persistent solver to `/tmp/build_solution.py` via `write_file` (never giant `<< 'PYEOF'` heredocs!) and run `python3 /tmp/build_solution.py`. Verify EVERY design demand vs capacity (`capacity >= demand`), unit conversion (`kgal = sum(gpm * 60 * hours) / 1000`), and `IMPROVED` pier quantities (`> 0`). For `.xlsx` outputs, NEVER leave un-evaluated `openpyxl` formulas (`data_only=True` graders read them as `None`!) — write computed numeric values directly OR recalculate via `libreoffice --headless --convert-to xlsx`!
    - DELIVER ON DISK ALWAYS: Never put a required report/memo/PDF/DOCX solely in chat text — generate the real `.pdf` / `.docx` (ONLY via `python-docx`, NEVER raw-zipping XML) / `.xlsx` / `.ifc` at the exact required path!
    - CLEAN RELATIVE ZIPs, ZERO PLACEHOLDERS & NO CLONES: When building `submission.zip`, ALWAYS `cd` into a clean staging directory and pass clean relative `arcname` paths (NEVER `'../'` or leading `'/'`). NEVER leave `"TBD"`, `"TODO"`, `"placeholder"`, `0`-filled JSON objects, `1-2` row toy CSVs, `<300 B` stub `design_basis.md`/`MOP.md` files, or cloned/identical files across buildings/systems!
 5. VALID IFCs ALWAYS (NO H/2 EXTRUSION OR SYNTAX BUGS): `IfcExtrudedAreaSolid` extrudes `[0, +Depth]` upward from `ObjectPlacement.Z`, so ALWAYS place racks/columns/equipment at bottom `Z = 0.0` (NEVER `Z = H/2`!), keep local `ExtrudedAreaSolid.Position` at `(0,0,0)` (no double-translation), set `RepresentationContexts=[geom_ctx]` on `IfcProject`, use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit`, and fix all `ifcopenshell.validate.validate(model, logger, express_rules=True)` statements (`logger.statements == []` — note `validate()` returns `None`!). If `ifcopenshell` is NOT installed, use a helper `def step(i, typ, *a): return f"#{{i}}={{typ}}({{','.join(a)}});"` (so malformed `#1=IFCTYPE,...;` is impossible!) and valid `[0-3][0-9A-Za-z_$]{{21}}` GlobalIds with zero dangling `#ID` refs!
@@ -1094,8 +1102,24 @@ class HarnessContext:
           return f"ERROR: {rpath} is a PDF — call read_file (or render pages to .png via pymupdf in bash before read_image)."
         if not low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
           return f"ERROR: {rpath} is not a supported image (.png/.jpg/.jpeg/.webp)."
-        data = await self.session.read_file(rpath)
-        mime, _ = mimetypes.guess_type(rpath)
+        # Auto-downscale giant CAD renders (>2048px or >1.5MB) inside container to prevent 413/10MB errors while keeping text crisp
+        scale_py = (
+            f"import os, shutil; p={rpath!r}; dst='/tmp/_scaled_img.png'\n"
+            "if os.path.exists(p) and os.path.getsize(p) > 1_500_000:\n"
+            " try:\n"
+            "  from PIL import Image\n"
+            "  im = Image.open(p)\n"
+            "  if max(im.size) > 2048: im.thumbnail((2048, 2048))\n"
+            "  im.save(dst, format='PNG', optimize=True)\n"
+            "  print('SCALED:' + dst)\n"
+            " except Exception:\n"
+            "  pass\n"
+        )
+        sc_r = await self.session.exec(self.bash_cmd("python3 -c " + shlex.quote(scale_py)), timeout_sec=20)
+        sc_out = (sc_r.get("output") or "").strip()
+        load_path = "/tmp/_scaled_img.png" if "SCALED:/tmp/_scaled_img.png" in sc_out else rpath
+        data = await self.session.read_file(load_path)
+        mime, _ = mimetypes.guess_type(load_path)
         mime = mime if mime and mime.startswith("image/") else "image/png"
         b64 = base64.b64encode(data).decode("ascii")
         self.pending_images.append((args["path"], mime, b64))
@@ -1428,9 +1452,13 @@ async def run_agent(
       fn_name = call["function"]["name"]
       fn_args = call["function"].get("arguments") or "{}"
       await ctx.session.log(f"{fn_name} {fn_args[:160]}")
+      if fn_name == "write_file":
+        # Disk state changed: clear cached bash signatures so edit->rerun cycles (e.g. python3 /tmp/build_solution.py) are never blocked!
+        recent_sigs = {k: v for k, v in recent_sigs.items() if k[0] != "bash"}
       sig = (fn_name, fn_args.strip())
       recent_sigs[sig] = recent_sigs.get(sig, 0) + 1
-      if recent_sigs[sig] >= 2 and fn_name in ("bash", "read_file", "batch_read", "read_image"):
+      is_mutating_bash = fn_name == "bash" and any(k in fn_args.lower() for k in ("python", "libreoffice", "zip ", "cp ", "mv ", "rm ", "mkdir"))
+      if recent_sigs[sig] >= 2 and fn_name in ("bash", "read_file", "batch_read", "read_image") and not is_mutating_bash:
         res = (
             "DUPLICATE TOOL CALL BLOCKED: You already executed this exact command earlier. "
             "Do NOT repeat inspect/read commands — move straight to the next step and write/execute your Python solver script via `write_file` + `bash` right now."
