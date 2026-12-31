@@ -1093,7 +1093,7 @@ class HarnessContext:
         return clip(f"OK: loaded image {args['path']} ({len(data)} bytes, {mime}). Inspect the attached image below.{extra}")
       if name == "write_file":
         await self.session.write_file(self.resolve_path(args["path"]), args["content"])
-        if any(args["path"].lower().endswith(ext) for ext in (".py", ".zip", ".ifc", ".docx", ".pdf", ".xlsx", ".json", ".csv", ".md")):
+        if any(args["path"].lower().endswith(ext) for ext in (".py", ".zip", ".ifc", ".docx", ".pdf", ".xlsx", ".dxf", ".json", ".csv", ".md", ".txt")):
           self.wrote_code_or_deliv = True
         return f"OK: wrote {len(args['content'])} bytes to {args['path']}"
       if name == "run_formula":
@@ -1258,7 +1258,9 @@ async def ask_model(
       if isinstance(exc, openai.APIStatusError) and not is_timeout and getattr(exc, "status_code", None) not in (413, 429, 500, 502, 503, 504):
         raise
       stripped_images = False
-      if any(isinstance(m.get("content"), list) for m in messages if isinstance(m, dict)):
+      sc = getattr(exc, "status_code", None)
+      # Never strip images on transient 429 rate limits; only strip on repeated 5xx errors (e.g. non-vision/screening failures).
+      if attempt >= 1 and sc in (500, 502, 503, 504) and any(isinstance(m.get("content"), list) for m in messages if isinstance(m, dict)):
         for i, m in enumerate(messages):
           if isinstance(m, dict) and isinstance(m.get("content"), list):
             txt_parts = [p.get("text", "") for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"]
@@ -1268,10 +1270,11 @@ async def ask_model(
           kwargs["messages"] = marked(messages)
       if is_timeout:
         timeout_retries += 1
-        if kwargs.get("reasoning_effort") not in (None, "low"):
-          kwargs["reasoning_effort"] = "low"
-        else:
+        # Keep reasoning_effort="low" for Google models so gateway does NOT revert to default "xhigh"!
+        if _IS_NIM and kwargs.get("reasoning_effort") in (None, "low"):
           kwargs.pop("reasoning_effort", None)
+        else:
+          kwargs["reasoning_effort"] = "low"
         cap = 4096 if timeout_retries == 1 else 2500
         if "max_tokens" in kwargs:
           kwargs["max_tokens"] = min(kwargs["max_tokens"], cap)
@@ -1489,7 +1492,7 @@ async def solve(session: taskbridge.Session) -> str:
           {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Preflight\n```json\n{preflight}\n```\n\n## Post-Flight Checks\n```json\n{post_raw}\n```\n\n## Plan\n{plan}\n\n## Engineer Summary\n{summary}"},
       ]
       stop_ver = min(float(until(CHECK_SHARE / 2)), max(18.0, (t_rem2 - 25.0) if t_rem2 is not None else 90.0))
-      verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=2500)
+      verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=4096)
 
     await session.log(f"VERIFIER:\n{verdict[:1000]}")
     cleaned_verdict = verdict.strip("*_. \r\n\t").upper()

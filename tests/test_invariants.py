@@ -307,6 +307,8 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertIn("Missing template JSON key", pf)
         self.assertIn("Spec DOCX written from scratch", pf)
         self.assertIn("have total_pier_lf == 0", pf)
+        self.assertIn('kwargs["reasoning_effort"] = "low"', src)
+        self.assertIn("sc in (500, 502, 503, 504)", src)
 
 
 if __name__ == "__main__":
