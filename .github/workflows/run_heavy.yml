@@ -131,13 +131,13 @@ jobs:
           fi
           ZRAM_OK=0
           if sudo modprobe zram 2>/dev/null && [ -b /dev/zram0 ]; then
-            echo 3G | sudo tee /sys/block/zram0/disksize >/dev/null 2>&1 && sudo mkswap /dev/zram0 >/dev/null 2>&1 && sudo swapon /dev/zram0 >/dev/null 2>&1 && ZRAM_OK=1 && echo "zram 3G swap active (0 disk used)!"
+            echo 4G | sudo tee /sys/block/zram0/disksize >/dev/null 2>&1 && sudo mkswap /dev/zram0 >/dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 >/dev/null 2>&1 && ZRAM_OK=1 && echo "zram 4G swap active!"
           fi
           if [ -d /mnt ]; then
             sudo mkdir -p /mnt/tmp /mnt/hf_cache /mnt/ple_cache && sudo chmod 1777 /mnt/tmp && sudo chown -R "$USER":"$USER" /mnt/hf_cache /mnt/ple_cache
             mkdir -p ~/.cache && rm -rf ~/.cache/plebench && ln -s /mnt/ple_cache ~/.cache/plebench
-            if [ "$ZRAM_OK" -eq 0 ] && [ ! -f /mnt/swapfile ] && [ "$(df -Pm /mnt | awk 'NR==2{print $4}')" -gt 6000 ]; then
-              sudo fallocate -l 1500M /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile || true
+            if [ ! -f /mnt/swapfile ] && [ "$(df -Pm /mnt | awk 'NR==2{print $4}')" -gt 25000 ]; then
+              sudo fallocate -l 12G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile >/dev/null 2>&1 && sudo swapon -p 10 /mnt/swapfile && echo "Added 12G /mnt/swapfile (prevents OOM 143 on heavy electrical containers)!" || true
             fi
           fi
           df -h / /mnt /var/lib/docker
