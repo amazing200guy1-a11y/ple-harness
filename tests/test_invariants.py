@@ -312,6 +312,19 @@ class EngineeringInvariantsTests(unittest.TestCase):
         self.assertIn("_RetryableResponseError", src)
         self.assertIn("openai.APIError", src)
 
+    def test_invariant_17_postflight_zip_member_deliverables_and_deep_verifier(self):
+        import pathlib, re
+        src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
+        self.assertIn("MAX_VERIFY_TURNS = 6", src)
+        self.assertIn("READ THE ACTUAL DELIVERABLE FIRST", src)
+        m = re.search(r'POSTFLIGHT_PY = r"""(.*?)"""', src, re.S)
+        self.assertIsNotNone(m)
+        pf = m.group(1)
+        self.assertIn("Deliverable present in ZIP", pf)
+        # Official UFGS English phrase "to be determined" must not false-positive trigger placeholder blocker
+        self.assertEqual(inv.detect_placeholder_tokens("Coordinate training requirements to be determined by owner."), [])
+        self.assertEqual(len(inv.detect_placeholder_tokens("Value: TBD")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

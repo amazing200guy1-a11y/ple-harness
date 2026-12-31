@@ -86,7 +86,7 @@ MAX_FIX_ROUNDS = 3
 MAX_PLAN_TURNS = 3
 MAX_WORK_TURNS = 140
 MAX_FIX_TURNS = 20
-MAX_VERIFY_TURNS = 3
+MAX_VERIFY_TURNS = 6
 
 client = openai.AsyncOpenAI(max_retries=0, timeout=240)
 
@@ -337,7 +337,7 @@ for r in search_roots:
                     except OSError:
                         pass
                 new_or_modified.append(fp)
-            if (is_changed and fn.lower().endswith(DELIV_EXTS)) or any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc", ".zip", ".xlsx")):
+            if (is_changed and fn.lower().endswith(DELIV_EXTS)) or any(k in fp for k in ("/output/", "/submission/", "solution.py", "model.ifc")):
                 output_files.append(fp)
             if any(k in fp for k in ("/output/", "/submission/")) or fn in ("solution.py", "model.ifc", "submission.zip") or (is_changed and fn.lower().endswith((".pdf", ".docx", ".zip", ".ifc", ".xlsx", ".dxf", ".csv", ".json"))):
                 created_deliverables.append(fp)
@@ -345,7 +345,17 @@ for r in search_roots:
 if not created_deliverables:
     errors.append("NO DELIVERABLE FILE CREATED ON DISK — write the actual required .pdf/.docx/.zip/.ifc/.py file, do NOT just reply in chat text.")
 
-# Check that expected deliverable paths mentioned in instruction actually exist and are non-empty
+# Check that expected deliverable paths mentioned in instruction actually exist (on disk OR inside an output ZIP) and are non-empty
+zip_member_hits = []
+for fp_z in sorted(set(fp for fp in (output_files + created_deliverables) if fp.lower().endswith(".zip") and os.path.exists(fp))):
+    try:
+        with zipfile.ZipFile(fp_z) as _zf:
+            for _zi in _zf.infolist():
+                if not _zi.is_dir() and _zi.file_size > 50:
+                    zip_member_hits.append((fp_z, _zi.filename, _zi.file_size))
+    except Exception:
+        pass
+
 if EXPECTED_DELIVERABLES:
     for req in EXPECTED_DELIVERABLES:
         bn = os.path.basename(req)
@@ -353,8 +363,15 @@ if EXPECTED_DELIVERABLES:
             fp for fp in set(output_files + created_deliverables + all_files_on_disk)
             if (fp.endswith(req) or os.path.basename(fp) == bn) and os.path.exists(fp) and os.path.getsize(fp) > 50
         ]
-        if not hits:
+        zhits = [
+            (zfp, zn, zsz) for zfp, zn, zsz in zip_member_hits
+            if zn.endswith(req) or os.path.basename(zn) == bn
+        ]
+        if not hits and not zhits:
             errors.append(f"REQUIRED DELIVERABLE MISSING or EMPTY: {req}")
+        elif not hits and zhits:
+            zfp, zn, zsz = zhits[0]
+            checked.append(f"Deliverable present in ZIP ({zsz} bytes): {zfp}!/{zn}")
         else:
             fp_hit = hits[0]
             checked.append(f"Deliverable present ({os.path.getsize(fp_hit)} bytes): {fp_hit}")
@@ -791,14 +808,14 @@ Strict Rules:
 5. VALID IFCs ALWAYS (NO H/2 EXTRUSION OR SYNTAX BUGS): `IfcExtrudedAreaSolid` extrudes `[0, +Depth]` upward from `ObjectPlacement.Z`, so ALWAYS place racks/columns/equipment at bottom `Z = 0.0` (NEVER `Z = H/2`!), keep local `ExtrudedAreaSolid.Position` at `(0,0,0)` (no double-translation), set `RepresentationContexts=[geom_ctx]` on `IfcProject`, use `ifcopenshell.api.unit.assign_unit` or `IfcConversionBasedUnit`, and fix all `ifcopenshell.validate.validate(model, logger, express_rules=True)` statements (`logger.statements == []` — note `validate()` returns `None`!). If `ifcopenshell` is NOT installed, use a helper `def step(i, typ, *a): return f"#{{i}}={{typ}}({{','.join(a)}});"` (so malformed `#1=IFCTYPE,...;` is impossible!) and valid `[0-3][0-9A-Za-z_$]{{21}}` GlobalIds with zero dangling `#ID` refs!
 6. COMPUTE & IMPROVISE IN PYTHON: `/tmp/ep_formulas.py` holds thermo (`lmtd_heat_exchanger`, `cooling_tower_effectiveness`, `pump_power_kw`), fluids (`darcy_weisbach_loss`, `manning_open_channel`, `broad_crested_weir_flow`), structural/FEM (`terzaghi_bearing_capacity`, `consolidation_settlement`, `simply_supported_beam`, `solve_2d_truss`), circuits (`solve_dc_nodal`, `three_phase_current_a`, `three_phase_voltage_drop_pct`), 3D A* (`route_orthogonal_3d`), and `check_physical_sanity`. If an unseen problem falls outside `/tmp/ep_formulas.py`, write a custom SciPy/NumPy/SymPy Python script on the fly and validate outputs with `ep.check_physical_sanity()`. Write `design_basis` / written justifications citing exact document IDs, resolved conflicts, quantitative calculations, and code compliance.{mcp}"""
 
-VERIFIER = """You are an independent engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
-Run AT MOST 2–3 compound read-only Python checks via `bash` (plus `read_image` on rendered drawing pages if needed) to verify:
-1. Exact deliverable paths exist and match EVERY schema, layer, key format (e.g. DXF `PLANT`/`CELL` text keys & numeric values, CSV column names, Excel sheet names) required in `Task` and `templates/`.
-2. Check ALL source pages (including continuation pages, structure schedules, and general notes of PDF plan sets — NEVER rubber-stamp a worker claiming "no changes required" without re-checking every referenced sheet and schedule item!). Verify as-built IFC/scan geometry, governing revision parameters, Z-datum, units, omitted/flagged items, and depth/threshold surcharges match the governing project files.
-3. If `constraint_register` is required, verify rows quote valid document clauses & numeric values covering ALL project subfolders with high coverage & precision >= 0.60.
-4. Key mathematical quantities, equilibrium/cost bounds, subtotals/totals, clearances, bounding-box clashes, and unit conversions hold when recomputed in Python.
-If EVERY check passes cleanly against the source documents, reply with the single word PASS and nothing else.
-Otherwise reply with a numbered list of concrete defects (missed items, omitted sheets/schedules, mismatched values, missing keys like DXF `PLANT ...`, paths, missing constraint families, clashes, or formula errors).{mcp}"""
+VERIFIER = """You are an independent principal engineering QA reviewer in a Linux container (bash starts in {workdir}; check files under `task_root` from Preflight). Do NOT modify deliverable files.
+Execute a thorough, high-signal audit in 2–5 compound read-only Python/bash calls (plus `read_image` on rendered drawing sheets if needed):
+1. TURN 1 MANDATORY — READ THE ACTUAL DELIVERABLE FIRST: Extract and inspect the full contents (text, tables, JSON keys, CSV row counts, Excel sheets/formulas, DXF layers/texts, or IFC geometry) of every generated deliverable on disk or inside `submission.zip`. NEVER spend all turns only reading input files without auditing the actual deliverable!
+2. CROSS-CHECK EVERY SOURCE & CONTINUATION SHEET: Verify all governing inputs (PDF continuation pages, general notes, structure/equipment schedules, Excel tabs, as-built 2026 IFC/scans, and live MCP messages/RFIs). NEVER rubber-stamp a worker claiming "no changes required" or tiny toy outputs (`1–2` grid bays, partial lists, missing items) without checking every referenced sheet, schedule, and surcharge/threshold.
+3. INDEPENDENT PYTHON RECOMPUTATION: Recompute key engineering calculations, demand-vs-capacity ratios, settlement/bearing/shear/hydraulic/thermal/voltage-drop numbers, subtotals/totals, clearances, bounding-box clashes, and unit conversions (`kgal = gpm*60*hours/1000`, SI/IP scales) in Python and flag ANY discrepancy or missing rubric item.
+4. REQUIREMENT & REGISTER COMPLETENESS: Check every explicit question/deliverable in `Task` and `templates/`. If `constraint_register` is required, confirm rows cite real governing documents/clauses across ALL project subfolders with high coverage and zero shifted columns.
+Only if you have personally verified the deliverable's contents AND numbers against every governing requirement, reply with the single word PASS and nothing else.
+Otherwise reply with a numbered list of concrete, quantitative defects (wrong numbers, missed rubric items, omitted sheets/schedules, missing keys/files, unaddressed MCP RFIs, clashes, or formula errors).{mcp}"""
 
 
 def tool_def(fn_name: str, description: str, **params: str) -> dict[str, Any]:
@@ -1532,7 +1549,7 @@ async def solve(session: taskbridge.Session) -> str:
       ]
       stop_ver = min(float(until(CHECK_SHARE / 2)), max(18.0, (t_rem2 - 25.0) if t_rem2 is not None else 90.0))
       try:
-        verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=4096)
+        verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=6144)
       except Exception as exc:
         await session.log(f"VERIFIER skipped after API error ({type(exc).__name__}); preserving deliverables.")
         break

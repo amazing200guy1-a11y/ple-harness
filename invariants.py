@@ -297,7 +297,7 @@ def validate_ifc_step_text(raw_ifc: str) -> list[str]:
 
 
 _PLACEHOLDER_RE = re.compile(
-    r"(?:\b(?:TBD|TODO|FIXME)\b|dummy\s+content|lorem\s+ipsum|\bplaceholder\b|\[insert\b|to\s+be\s+determined)",
+    r"(?:\b(?:TBD|TODO|FIXME)\b|dummy\s+content|lorem\s+ipsum|\bplaceholder\b|\[insert\b|\[tbd\])",
     re.IGNORECASE,
 )
 
