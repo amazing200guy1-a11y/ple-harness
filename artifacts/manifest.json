@@ -183,18 +183,28 @@
       "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     },
     "mv-conveyance-study": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-132048",
-      "trial": "mv-conveyance-study__APtzwvB",
+      "run": "first-principles-ple-20261231-214449",
+      "trial": "mv-conveyance-study__gMaRyvj",
       "ended": "ok",
-      "reward": 0.046245,
-      "tree": "b73d17bcf5c51c0b58b81aedd94ca37750b8b09b251983bdf950c695643ac255",
+      "reward": 0.059379,
+      "tree": "17483039c476daec0d14efbf72b51126f0d918c2c6940714ddfbcbff5043167d",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip": "4d03f628da25ab7a3f260d5d9ef365807f0da240"
+        "filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip": "0bc22e80949573c9f14fc108900404933b49c1d4"
       },
-      "final_message": "6cd5d649d1047af5bb86dc7d350b8f3478e7415b",
+      "final_message": "b431dfb712e81e348a5b14a33fd2f8636165b1d2",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "mv-conveyance-study",
+      "score": 0.059379,
+      "measured": true,
+      "seconds": 3351,
+      "tokens": {
+        "input": 9703743,
+        "cache": 8637696,
+        "output": 208080
+      },
+      "model": "openai-compatible/nvidia/nemotron-3-ultra-550b-a55b"
     },
     "cooling-water-flush-plan": {
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
@@ -239,30 +249,54 @@
       "skipped": []
     },
     "foundation-strategy": {
-      "id": "foundation-strategy",
-      "score": 0.0625,
-      "measured": true,
-      "seconds": 1322,
-      "tokens": {
-        "input": 2955543,
-        "cache": 2081280,
-        "output": 92385
+      "run": "first-principles-ple-20261231-214136",
+      "trial": "foundation-strategy__LuBAfm7",
+      "ended": "ok",
+      "reward": 0.1625,
+      "tree": "17483039c476daec0d14efbf72b51126f0d918c2c6940714ddfbcbff5043167d",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "4d118e07a499a2c5c832dd18e2198e0e648c306f",
+        "filesystem/filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "e3ead0d25d7dbf2193de35d88f733db4a11ae3e0"
       },
-      "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
+      "final_message": "d95e8559127f45ee8b8c8917c1a03b3fb1ee7dcb",
+      "deleted": [],
+      "skipped": [],
+      "id": "foundation-strategy",
+      "score": 0.1625,
+      "measured": true,
+      "seconds": 3913,
+      "tokens": {
+        "input": 3505378,
+        "cache": 2395008,
+        "output": 70661
+      },
+      "model": "openai-compatible/nvidia/nemotron-3-ultra-550b-a55b"
     },
     "emergency-spillway-check": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261229-153121",
-      "trial": "emergency-spillway-check__82PnHb8",
+      "run": "first-principles-ple-20261231-214058",
+      "trial": "emergency-spillway-check__WqpE5tn",
       "ended": "ok",
-      "reward": 0.351351,
-      "tree": "613d0ea6b996ec43120e911591e882de2c46b4eda688a304329f716f272d934c",
+      "reward": 0.459459,
+      "tree": "17483039c476daec0d14efbf72b51126f0d918c2c6940714ddfbcbff5043167d",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "7db916e4ef73fd7f4fbfcddf7b2748381893e34b"
+        "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "3cea79183d6f23d5444b18307dd0460e23baff29",
+        "filesystem/Memo_to_Callaway_Spillway_2026-10-31_fixed.docx": "f029fc9091f3384e2533fb6d76203d7032313a44"
       },
-      "final_message": "2d317f09a1014347f81adf7e9b8f9553b7a3f59e",
+      "final_message": "2081f72f905803e349bf2d94c1b586d7d591c235",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "emergency-spillway-check",
+      "score": 0.459459,
+      "measured": true,
+      "seconds": 798,
+      "tokens": {
+        "input": 1506662,
+        "cache": 1112832,
+        "output": 38991
+      },
+      "model": "openai-compatible/nvidia/nemotron-3-ultra-550b-a55b"
     },
     "fill-compaction-acceptance": {
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
@@ -355,5 +389,5 @@
       "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     }
   },
-  "score": 0.0665
+  "score": 0.2087
 }
