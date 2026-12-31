@@ -67,7 +67,7 @@ COMPACT_KEEP_CHARS = 1400
 MAX_NUDGES = 5
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 _IS_TIGHT_TPM = "groq.com" in (os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL") or "").lower()
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else "20000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "5500" if _IS_TIGHT_TPM else ("48000" if _IS_NIM else "110000")))
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 CACHE_MARK = "claude" in MODEL.lower()
@@ -1455,7 +1455,8 @@ async def run_agent(
         parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
       ctx.pending_images.clear()
       messages.append({"role": "user", "content": parts})
-    compact_history(messages, keep_recent=6)
+    # Preserve byte-identical message prefix for automatic prompt caching (~85-95% cache hit rate);
+    # batched compaction runs only when prompt tokens exceed COMPACT_AT_TOKENS (or on 413/CONTEXT_FULL).
     if left is not None:
       mins = max(0, int((ctx.session.time_left() - stop_at_remaining) // 60))
       note = f"[{mins} minutes left for this step]"
@@ -1560,7 +1561,8 @@ async def solve(session: taskbridge.Session) -> str:
     if cleaned_verdict == "PASS" or (t_rem3 is not None and t_rem3 < 20):
       break
     fix_msg = verdict or "Required deliverable or written engineering summary was empty. Create the complete deliverable file now and write your cited summary."
-    compact_history(work_msgs, keep_recent=4)
+    if sum(len(str(m.get("content", ""))) for m in work_msgs) > COMPACT_AT_TOKENS * 3:
+      compact_history(work_msgs, keep_recent=6)
     work_msgs.append({
         "role": "user",
         "content": (

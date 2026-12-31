@@ -324,6 +324,9 @@ class EngineeringInvariantsTests(unittest.TestCase):
         # Official UFGS English phrase "to be determined" must not false-positive trigger placeholder blocker
         self.assertEqual(inv.detect_placeholder_tokens("Coordinate training requirements to be determined by owner."), [])
         self.assertEqual(len(inv.detect_placeholder_tokens("Value: TBD")), 1)
+        # Prefix-cache preservation: no unconditional per-turn compact_history(messages, keep_recent=6)
+        self.assertNotIn("compact_history(messages, keep_recent=6)", src)
+        self.assertIn('"110000"', src)
 
 
 if __name__ == "__main__":
