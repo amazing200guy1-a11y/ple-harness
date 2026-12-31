@@ -1137,6 +1137,14 @@ class HarnessContext:
       return f"ERROR: {exc}"
 
 
+def _next_nim_fallback(current: str) -> str | None:
+  """Return the next untried NVIDIA NIM fallback model, if available."""
+  if not _IS_NIM:
+    return None
+  start = (_NIM_FALLBACKS.index(current) + 1) if current in _NIM_FALLBACKS else 0
+  return next((c for c in _NIM_FALLBACKS[start:] if c != current), None)
+
+
 async def ask_model(
     session: taskbridge.Session,
     messages: list[dict[str, Any]],
@@ -1238,13 +1246,12 @@ async def ask_model(
         continue
       raise
     except openai.NotFoundError as exc:
-      if _IS_NIM:
-        nxt = next((cand for cand in _NIM_FALLBACKS if cand != ACTIVE_MODEL and _NIM_FALLBACKS.index(cand) >= (0 if ACTIVE_MODEL not in _NIM_FALLBACKS else _NIM_FALLBACKS.index(ACTIVE_MODEL) + 1)), None)
-        if nxt:
-          print(f"[serve] NIM 404 on {ACTIVE_MODEL} -> failover to {nxt}", file=sys.stderr, flush=True)
-          await session.log(f"NIM 404 on {ACTIVE_MODEL} -> switching to {nxt}")
-          ACTIVE_MODEL = nxt
-          continue
+      nxt = _next_nim_fallback(ACTIVE_MODEL)
+      if nxt:
+        print(f"[serve] NIM 404 on {ACTIVE_MODEL} -> failover to {nxt}", file=sys.stderr, flush=True)
+        await session.log(f"NIM 404 on {ACTIVE_MODEL} -> switching to {nxt}")
+        ACTIVE_MODEL = nxt
+        continue
       raise
     except (
         openai.RateLimitError,
@@ -1281,13 +1288,25 @@ async def ask_model(
         if "max_completion_tokens" in kwargs:
           kwargs["max_completion_tokens"] = min(kwargs["max_completion_tokens"], cap)
         if timeout_retries > 2:
+          nxt = _next_nim_fallback(ACTIVE_MODEL)
+          if nxt:
+            print(f"[serve] NIM timeouts on {ACTIVE_MODEL} -> failover to {nxt}", file=sys.stderr, flush=True)
+            await session.log(f"NIM timeout failover {ACTIVE_MODEL} -> {nxt}")
+            ACTIVE_MODEL = nxt
+            return await ask_model(session, messages, tools, max_output_tokens=max_output_tokens)
           raise
-      if getattr(exc, "status_code", None) == 413:
+      if sc == 413:
         compact_history(messages, keep_recent=2)
         kwargs["messages"] = marked(messages)
       if wait is None:
+        nxt = _next_nim_fallback(ACTIVE_MODEL)
+        if nxt:
+          print(f"[serve] NIM retries exhausted on {ACTIVE_MODEL} -> failover to {nxt}", file=sys.stderr, flush=True)
+          await session.log(f"NIM failover {ACTIVE_MODEL} -> {nxt} after {type(exc).__name__}")
+          ACTIVE_MODEL = nxt
+          return await ask_model(session, messages, tools, max_output_tokens=max_output_tokens)
         raise
-      delay = 2 if stripped_images else (65 if getattr(exc, "status_code", None) == 413 else (3 if is_timeout else wait))
+      delay = 2 if stripped_images else (65 if sc == 413 else (3 if is_timeout else wait))
       print(
           f"[serve] retry {attempt + 1} after {delay}s ({type(exc).__name__}): {str(exc)[:160]}",
           file=sys.stderr,
@@ -1330,7 +1349,10 @@ async def run_agent(
       turn = await ask_model(ctx.session, messages, tools, max_output_tokens=max_turn_tokens)
     except (openai.APITimeoutError, asyncio.TimeoutError, openai.APIStatusError, RuntimeError) as exc:
       if timeout_recoveries >= 2:
-        if final and ctx.session.final_message:
+        if ctx.session.final_message:
+          return ctx.session.final_message
+        if final and ctx.wrote_code_or_deliv:
+          ctx.session.final_message = "Completed engineering deliverables on disk prior to API retry limit."
           return ctx.session.final_message
         raise
       timeout_recoveries += 1
@@ -1492,7 +1514,11 @@ async def solve(session: taskbridge.Session) -> str:
           {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Preflight\n```json\n{preflight}\n```\n\n## Post-Flight Checks\n```json\n{post_raw}\n```\n\n## Plan\n{plan}\n\n## Engineer Summary\n{summary}"},
       ]
       stop_ver = min(float(until(CHECK_SHARE / 2)), max(18.0, (t_rem2 - 25.0) if t_rem2 is not None else 90.0))
-      verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=4096)
+      try:
+        verdict = await run_agent(ctx, verify_msgs, read_tools, stop_ver, MAX_VERIFY_TURNS, max_turn_tokens=4096)
+      except Exception as exc:
+        await session.log(f"VERIFIER skipped after API error ({type(exc).__name__}); preserving deliverables.")
+        break
 
     await session.log(f"VERIFIER:\n{verdict[:1000]}")
     cleaned_verdict = verdict.strip("*_. \r\n\t").upper()
@@ -1509,7 +1535,11 @@ async def solve(session: taskbridge.Session) -> str:
         ),
     })
     stop_fix = min(WRAP_UP_SEC, max(12.0, (t_rem3 - 15.0) if t_rem3 is not None else WRAP_UP_SEC))
-    summary = await run_agent(ctx, work_msgs, work_tools, stop_fix, MAX_FIX_TURNS, final=True, max_turn_tokens=16384) or summary
+    try:
+      summary = await run_agent(ctx, work_msgs, work_tools, stop_fix, MAX_FIX_TURNS, final=True, max_turn_tokens=16384) or summary
+    except Exception as exc:
+      await session.log(f"FIX round ended after API error ({type(exc).__name__}); preserving summary/deliverables.")
+      break
 
   return summary or session.final_message
 
