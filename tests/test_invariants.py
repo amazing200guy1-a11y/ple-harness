@@ -274,7 +274,9 @@ class EngineeringInvariantsTests(unittest.TestCase):
     def test_invariant_15_serve_pareto_bounds_and_postflight_doc_audit(self):
         import pathlib, re
         src = (pathlib.Path(__file__).resolve().parents[1] / "serve.py").read_text(encoding="utf-8")
-        self.assertIn("MAX_WORK_TURNS = 45", src)
+        self.assertIn("MAX_WORK_TURNS = 140", src)
+        self.assertIn("max_turn_tokens=16384", src)
+        self.assertIn("max_turn_tokens=6144", src)
         self.assertIn("def _audit_doc_text(", src)
         self.assertIn("Removed stray scratch helper from deliverables dir", src)
         m = re.search(r'POSTFLIGHT_PY = r"""(.*?)"""', src, re.S)

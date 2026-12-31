@@ -84,8 +84,8 @@ CHECK_SHARE = 0.22
 MIN_STEP_SEC = 25
 MAX_FIX_ROUNDS = 3
 MAX_PLAN_TURNS = 3
-MAX_WORK_TURNS = 45
-MAX_FIX_TURNS = 16
+MAX_WORK_TURNS = 140
+MAX_FIX_TURNS = 20
 MAX_VERIFY_TURNS = 3
 
 client = openai.AsyncOpenAI(max_retries=0, timeout=240)
@@ -1411,7 +1411,7 @@ async def run_agent(
       note = f"[{mins} minutes left for this step]"
       if final and turns == 2 and ctx.mcp and ctx.mcp_calls_count == 0:
         note += " [CRITICAL: Task has live MCP servers (email/docs/project/calendar) and 0 MCP calls made yet — check MCP tools NOW for hidden addenda/RFIs!]"
-      if final and turns in (12, 20, 28, 35):
+      if final and turns in (12, 25, 45, 75, 110):
         note += f" [MILESTONE Turn {turns}: STOP single-page PDF browsing — write and run /tmp/build_solution.py to generate EVERY required deliverable file on disk NOW!]"
       if isinstance(messages[-1]["content"], list):
         messages[-1]["content"].append({"type": "text", "text": note})
@@ -1450,14 +1450,14 @@ async def solve(session: taskbridge.Session) -> str:
       {"role": "system", "content": PLANNER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
       {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```"},
   ]
-  plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS, max_turn_tokens=3072)
+  plan = await run_agent(ctx, plan_msgs, read_tools, until(1.0 - PLAN_SHARE), MAX_PLAN_TURNS, max_turn_tokens=6144)
   await session.log(f"PLAN:\n{plan[:1000]}")
 
   work_msgs = [
       {"role": "system", "content": WORKER.format(workdir=ctx.task_root, mcp=ctx.mcp_prompt)},
       {"role": "user", "content": f"## Task\n{session.instruction}\n\n## Zero-Token Container Preflight\n```json\n{preflight}\n```\n\n## Ground-Truth Engineering Plan\n{plan}"},
   ]
-  summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True, max_turn_tokens=8192)
+  summary = await run_agent(ctx, work_msgs, work_tools, until(CHECK_SHARE), MAX_WORK_TURNS, final=True, max_turn_tokens=16384)
 
   for _ in range(MAX_FIX_ROUNDS):
     t_rem = session.time_left()
@@ -1506,7 +1506,7 @@ async def solve(session: taskbridge.Session) -> str:
         ),
     })
     stop_fix = min(WRAP_UP_SEC, max(12.0, (t_rem3 - 15.0) if t_rem3 is not None else WRAP_UP_SEC))
-    summary = await run_agent(ctx, work_msgs, work_tools, stop_fix, MAX_FIX_TURNS, final=True, max_turn_tokens=8192) or summary
+    summary = await run_agent(ctx, work_msgs, work_tools, stop_fix, MAX_FIX_TURNS, final=True, max_turn_tokens=16384) or summary
 
   return summary or session.final_message
 

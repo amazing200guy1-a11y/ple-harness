@@ -363,6 +363,17 @@ jobs:
                               "tokens": toks,
                               "model": rdata.get("model", ""),
                           }
+                          for m_file in glob.glob(f"/tmp/dl/ple-heavy-{tid}-*/**/manifest.json", recursive=True):
+                              try:
+                                  cm = json.loads(Path(m_file).read_text())
+                                  ct = (cm.get("tasks") or {}).get(tid)
+                                  if isinstance(ct, dict) and "files" in ct:
+                                      merged = dict(ct)
+                                      merged.update({"id": tid, "score": sc, "reward": sc, "measured": True, "seconds": secs, "tokens": toks, "model": rdata.get("model", "")})
+                                      tasks_map[tid] = merged
+                                      break
+                              except Exception:
+                                  pass
                           status = f"updated({old_sc:.3f}->{sc:.3f})" if old_sc >= 0 else f"added({sc:.3f})"
                       else:
                           status = f"kept_existing({old_sc:.3f},new={sc:.3f})"
