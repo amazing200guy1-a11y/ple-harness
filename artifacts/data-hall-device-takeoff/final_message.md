@@ -1,13 +1,16 @@
-The electrical takeoff for the Meridian Data Center, Data Hall 1, has been completed in accordance with the provided drawings, specifications, and the `takeoff_criteria_manual.md`. 
+The electrical takeoff for the Meridian Data Center (Data Hall 1) has been completed. The counts were derived from the device plans (E-201 through E-204) and fire alarm plans (E-211), with adjustments made for Addendum 02. All deliverables, including `takeoff.csv`, `locations.csv`, `bom.csv`, `register.csv`, and `basis.md`, have been generated and packaged into `output/submission.zip`.
 
-The following deliverables have been generated and packaged into `output/submission.zip`:
+The counts are as follows:
+- **R1 (Duplex Receptacle)**: 36
+- **R2 (Quadraplex Receptacle)**: 2
+- **R4 (Isolated Ground Receptacle)**: 2
+- **R7 (Floor Box)**: 2
+- **P1 (Pull Box)**: 2
+- **F1 (Visible Notification)**: 2
+- **F2 (Audible-Visible Notification)**: 2
+- **F3 (Manual Station)**: 2
+- **F4 (Smoke Detector - Ceiling)**: 12
+- **F5 (Smoke Detector - Access Floor)**: 12
+- **F6 (Smoke Detector - Beam)**: 4
 
-*   **`takeoff.csv`**: Aggregated counts per device type mark.
-*   **`locations.csv`**: Grid-bay-specific counts per sheet, categorized by condition.
-*   **`bom.csv`**: Priced bill of materials, including assembly items (boxes, covers, etc.) based on the specified conditions.
-*   **`register.csv`**: Compliance mapping against the `takeoff_criteria_manual.md`.
-*   **`basis.md`**: Documentation of counting conventions, unresolved items, and assembly logic.
-
-The counts were derived from a manual census of the provided device plans (`E-201` through `E-204` and `E-211`), cross-referenced with the `E-001` symbol legend and `E-002` device schedule. All quantities are exact, and the pricing is based on the provided `price_list_2026Q2.md`.
-
-The final submission is available at `/filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip`.
+The bill of materials and register have been populated based on the criteria manual and specifications. The final submission is available in `output/submission.zip`.

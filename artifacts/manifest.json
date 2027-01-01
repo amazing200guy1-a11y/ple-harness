@@ -36,7 +36,17 @@
       },
       "final_message": "5e877d532be0ce381974890d54d9cc275965e9ff",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "data-hall-mep-routing",
+      "score": 0.0,
+      "measured": true,
+      "seconds": 151,
+      "tokens": {
+        "input": 458866,
+        "cache": 344892,
+        "output": 9830
+      },
+      "model": "gemini/gemini-3.1-flash-lite-preview"
     },
     "wind-diaphragm-shear": {
       "id": "wind-diaphragm-shear",
@@ -221,32 +231,52 @@
       "skipped": []
     },
     "data-hall-device-takeoff": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-140033",
-      "trial": "data-hall-device-takeoff__BAByFcN",
+      "run": "first-principles-ple-20270101-000436",
+      "trial": "data-hall-device-takeoff__nUxhjg4",
       "ended": "ok",
       "reward": 0.0,
-      "tree": "6d9f03b17c11cc1c45aeecbef3c8f5d9baa0fb68972544eb3c05d62c9c1783eb",
+      "tree": "d2b948e72c576d9340aaf251cb6e56f9f594ddb943dbb979733a16473055a3d8",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip": "0b662917bc3a139ad5c118dd2948c15d3a76f8d0"
+        "filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip": "c29e2fa1a0d7426cdef453a1faa2d1d68f534f9b"
       },
-      "final_message": "04f1466bf9140fa63ecd96e160c3f39446ec9d54",
+      "final_message": "2e84a8695d705356ab01a1fb49788a022525315c",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "data-hall-device-takeoff",
+      "score": 0.0,
+      "measured": true,
+      "seconds": 207,
+      "tokens": {
+        "input": 483572,
+        "cache": 358929,
+        "output": 5307
+      },
+      "model": "gemini/gemini-3.1-flash-lite-preview"
     },
     "data-hall-mep-routing-offset": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-142912",
-      "trial": "data-hall-mep-routing-offset__VYgMgKo",
+      "run": "first-principles-ple-20270101-001323",
+      "trial": "data-hall-mep-routing-offset__ZoTjnoW",
       "ended": "ok",
       "reward": 0.0,
-      "tree": "6d9f03b17c11cc1c45aeecbef3c8f5d9baa0fb68972544eb3c05d62c9c1783eb",
+      "tree": "d2b948e72c576d9340aaf251cb6e56f9f594ddb943dbb979733a16473055a3d8",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "app/files/dc_model__hall_seed005_d100__mep_routing/output/solution.py": "f4af277ceb4ed2ee808e4499f28b53d415873913"
+        "app/files/dc_model__hall_seed005_d100__mep_routing/output/solution.py": "b6b9a8445029951dcca93ac6a841b37ba150278c"
       },
-      "final_message": "957cc230d0cbc82166771719c777c3d6dc160407",
+      "final_message": "42706494dd96a25bdb32d0a0e8bd5d1dde6756cf",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "data-hall-mep-routing-offset",
+      "score": 0.0,
+      "measured": true,
+      "seconds": 441,
+      "tokens": {
+        "input": 800622,
+        "cache": 622013,
+        "output": 15789
+      },
+      "model": "gemini/gemini-3.1-flash-lite-preview"
     },
     "foundation-strategy": {
       "run": "first-principles-ple-20261231-214136",
@@ -327,18 +357,28 @@
       "skipped": []
     },
     "data-center-site-model": {
-      "run": "first-principles-ple-20261230-133733",
-      "trial": "data-center-site-model__aHBPBy8",
+      "run": "first-principles-ple-20270101-001320",
+      "trial": "data-center-site-model__MgivRn7",
       "ended": "ok",
       "reward": 0.0,
-      "tree": "848dc47a32c226d66a4520dbd6dcdec1a9844bb26314dce08c8ec4cce71c5598",
+      "tree": "d2b948e72c576d9340aaf251cb6e56f9f594ddb943dbb979733a16473055a3d8",
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "f8035127fd7032b7ee811013fcbc12942f77bd3b"
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "e21d40fffd47021af01b1c5bfc15ae8953a232b7"
       },
-      "final_message": "61215de2e33cf5dba70316c43abe23be8f835f88",
+      "final_message": "ec6b8568a70b72fc2bb2902b9c9c72dacd0929ae",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "data-center-site-model",
+      "score": 0.0,
+      "measured": true,
+      "seconds": 384,
+      "tokens": {
+        "input": 1015735,
+        "cache": 766750,
+        "output": 18907
+      },
+      "model": "gemini/gemini-3.1-flash-lite-preview"
     },
     "fire-solve-convergence": {
       "id": "fire-solve-convergence",

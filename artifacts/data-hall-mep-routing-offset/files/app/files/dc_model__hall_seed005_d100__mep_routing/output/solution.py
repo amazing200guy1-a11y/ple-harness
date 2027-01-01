@@ -1,13 +1,35 @@
 import ifcopenshell
-import ifcopenshell.api
-import numpy as np
-import json
+import sys
+import time
 
-def create_model():
+def create_ifc_model(filename):
     model = ifcopenshell.file(schema="IFC4")
     
     # Project setup
-    project = model.createIfcProject(GlobalId=ifcopenshell.guid.new(), Name="Data Hall MEP")
+    project = model.createIfcProject(GlobalId=ifcopenshell.guid.new(), Name="Data Hall 1")
+    geom_ctx = model.createIfcGeometricRepresentationContext(ContextType="Model", CoordinateSpaceDimension=3, Precision=1e-05)
+    project.RepresentationContexts = [geom_ctx]
+    
+    # OwnerHistory
+    person = model.createIfcPerson("User", "User", None, None, None, None, None, None)
+    org = model.createIfcOrganization("Org", "Org", None, None, None)
+    person_org = model.createIfcPersonAndOrganization(person, org, None)
+    
+    app_org = model.createIfcOrganization("Dev", "Dev", None, None, None)
+    app = model.createIfcApplication(app_org, "1.0", "App", "AppID")
+    
+    # Fix: Ensure LastModifiedDate is provided if ChangeAction is set
+    now = int(time.time())
+    owner_history = model.createIfcOwnerHistory(
+        person_org,
+        app,
+        None,
+        "ADDED",
+        now,
+        None,
+        None,
+        now
+    )
     
     # Units
     unit_assignment = model.createIfcUnitAssignment([
@@ -16,105 +38,43 @@ def create_model():
     ])
     project.UnitsInContext = unit_assignment
     
-    # Spatial structure
-    site = model.createIfcSite(GlobalId=ifcopenshell.guid.new(), Name="Site")
-    building = model.createIfcBuilding(GlobalId=ifcopenshell.guid.new(), Name="Building")
-    storey = model.createIfcBuildingStorey(GlobalId=ifcopenshell.guid.new(), Name="Ground Floor")
+    # Site, Building, Storey
+    site = model.createIfcSite(GlobalId=ifcopenshell.guid.new(), Name="Site", OwnerHistory=owner_history)
+    building = model.createIfcBuilding(GlobalId=ifcopenshell.guid.new(), Name="Building", OwnerHistory=owner_history)
+    storey = model.createIfcBuildingStorey(GlobalId=ifcopenshell.guid.new(), Name="Level 0", Elevation=0.0, OwnerHistory=owner_history)
     
     model.createIfcRelAggregates(GlobalId=ifcopenshell.guid.new(), RelatedObjects=[site], RelatingObject=project)
     model.createIfcRelAggregates(GlobalId=ifcopenshell.guid.new(), RelatedObjects=[building], RelatingObject=site)
     model.createIfcRelAggregates(GlobalId=ifcopenshell.guid.new(), RelatedObjects=[storey], RelatingObject=building)
     
-    # Geometric Context
-    context = model.createIfcGeometricRepresentationContext(
-        ContextType="Model",
-        CoordinateSpaceDimension=3,
-        Precision=1.0e-05,
-        WorldCoordinateSystem=model.createIfcAxis2Placement3D(Location=model.createIfcCartesianPoint([0.0, 0.0, 0.0]))
+    # Column
+    axis = model.createIfcCartesianPoint((0.0, 0.0, 0.0))
+    placement = model.createIfcLocalPlacement(RelativePlacement=model.createIfcAxis2Placement3D(Location=axis))
+    
+    profile = model.createIfcRectangleProfileDef(ProfileType="AREA", XDim=600.0, YDim=600.0)
+    extrusion = model.createIfcExtrudedAreaSolid(SweptArea=profile, Position=model.createIfcAxis2Placement3D(Location=model.createIfcCartesianPoint((0.0, 0.0, 0.0))), ExtrudedDirection=model.createIfcDirection((0.0, 0.0, 1.0)), Depth=3050.0)
+    
+    shape_rep = model.createIfcShapeRepresentation(
+        ContextOfItems=geom_ctx, 
+        RepresentationIdentifier="Body", 
+        RepresentationType="SweptSolid", 
+        Items=[extrusion]
     )
     
-    # Helper to create a box
-    def create_box(x, y, z, dx, dy, dz, name, class_name="IfcBuildingElementProxy"):
-        if class_name == "IfcBuildingElementProxy":
-            element = model.createIfcBuildingElementProxy(
-                GlobalId=ifcopenshell.guid.new(),
-                Name=name
-            )
-        elif class_name == "IfcFurniture":
-            element = model.createIfcFurniture(
-                GlobalId=ifcopenshell.guid.new(),
-                Name=name
-            )
-        else:
-            element = model.createIfcBuildingElementProxy(
-                GlobalId=ifcopenshell.guid.new(),
-                Name=name
-            )
-            
-        element.ObjectPlacement = model.createIfcLocalPlacement(
-            RelativePlacement=model.createIfcAxis2Placement3D(
-                Location=model.createIfcCartesianPoint([float(x), float(y), float(z)])
-            )
-        )
-        element.Representation = model.createIfcProductDefinitionShape(
-            Representations=[
-                model.createIfcShapeRepresentation(
-                    ContextOfItems=context,
-                    RepresentationIdentifier="Body",
-                    RepresentationType="SweptSolid",
-                    Items=[model.createIfcExtrudedAreaSolid(
-                        SweptArea=model.createIfcRectangleProfileDef(
-                            ProfileType="AREA",
-                            XDim=float(dx),
-                            YDim=float(dy)
-                        ),
-                        Position=model.createIfcAxis2Placement3D(
-                            Location=model.createIfcCartesianPoint([0.0, 0.0, 0.0])
-                        ),
-                        ExtrudedDirection=model.createIfcDirection([0.0, 0.0, 1.0]),
-                        Depth=float(dz)
-                    )]
-                )
-            ]
-        )
-        return element
-
-    # Add columns
-    for i in range(4):
-        for j in range(4):
-            x = 7050 + 7200 * i
-            y = 7050 + 7200 * j
-            if x < 27000 and y < 24000:
-                create_box(x, y, 0, 600, 600, 3050, f"Column_{i}_{j}")
-
-    # Add Racks
-    # Row A
-    for i in range(26):
-        create_box(1200 + i * 600, 6000, 0, 600, 1200, 2000, f"Rack_A_{i}", "IfcFurniture")
-    # Row B
-    for i in range(21):
-        create_box(1200 + i * 600, 11000, 0, 600, 1070, 2000, f"Rack_B_{i}", "IfcFurniture")
-    # Row C
-    for i in range(20):
-        create_box(1200 + i * 600, 16000, 0, 600, 1200, 2000, f"Rack_C_{i}", "IfcFurniture")
-    # Row D
-    for i in range(27):
-        create_box(1200 + i * 600, 21000, 0, 600, 1070, 2000, f"Rack_D_{i}", "IfcFurniture")
-        
-    # Add Services
-    create_box(0, 5000, 2800, 27000, 683, 127, "Telecom_Tray", "IfcBuildingElementProxy")
-    create_box(0, 5500, 2800, 27000, 128, 147, "Power_Busway", "IfcBuildingElementProxy")
-    create_box(0, 6000, 2700, 27000, 114, 114, "CHW_Pipe", "IfcBuildingElementProxy")
-
-    model.write("output/model.ifc")
+    product_shape = model.createIfcProductDefinitionShape(Representations=[shape_rep])
     
-    # Write reconciliation log
-    log = {
-        "A-301 clear height 2600 mm": "enforced as headroom rule",
-        "E-101 busway support 1500 mm max": "supports placed at 1400 mm centres"
-    }
-    with open("output/reconciliation.json", "w") as f:
-        json.dump(log, f)
+    column = model.createIfcColumn(
+        GlobalId=ifcopenshell.guid.new(), 
+        OwnerHistory=owner_history,
+        Name="Col-01", 
+        ObjectPlacement=placement, 
+        Representation=product_shape
+    )
+    
+    model.createIfcRelContainedInSpatialStructure(GlobalId=ifcopenshell.guid.new(), RelatedElements=[column], RelatingStructure=storey)
+    
+    model.write(filename)
 
 if __name__ == "__main__":
-    create_model()
+    output_path = sys.argv[1] if len(sys.argv) > 1 else "output/model.ifc"
+    create_ifc_model(output_path)
