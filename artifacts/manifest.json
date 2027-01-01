@@ -153,32 +153,52 @@
       "skipped": []
     },
     "seismic-diaphragm-shear": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-122219",
-      "trial": "seismic-diaphragm-shear__sovgznF",
+      "run": "first-principles-ple-20270101-004546",
+      "trial": "seismic-diaphragm-shear__nS3oZ8s",
       "ended": "ok",
-      "reward": 0.0,
-      "tree": "b73d17bcf5c51c0b58b81aedd94ca37750b8b09b251983bdf950c695643ac255",
+      "reward": 0.117647,
+      "tree": "828e2a6cda53bfb9cd20ddbe441444623321073bae7afa0d8e1cbfb75bfda447",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "7a2c8acee463857a208f17e19b9dc08be2f24d5d"
+        "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "952f8fb663f25fc33e8ff93553e1cf6517b6ff98"
       },
-      "final_message": "0c5a75b697a4f32e26d9d823ca2a81bfcd6f9af8",
+      "final_message": "7bd7c4cb7b4133cb2845d0bc0113bb59a0b64e56",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "seismic-diaphragm-shear",
+      "score": 0.117647,
+      "measured": true,
+      "seconds": 1507,
+      "tokens": {
+        "input": 7056682,
+        "cache": 6275136,
+        "output": 121040
+      },
+      "model": "openai-compatible/nvidia/nemotron-3-ultra-550b-a55b"
     },
     "roof-deck-design": {
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "run": "first-principles-ple-20261228-125212",
-      "trial": "roof-deck-design__nRJNNM6",
+      "run": "first-principles-ple-20270101-004736",
+      "trial": "roof-deck-design__67SdyN6",
       "ended": "ok",
-      "reward": 0.057143,
-      "tree": "b73d17bcf5c51c0b58b81aedd94ca37750b8b09b251983bdf950c695643ac255",
+      "reward": 0.1,
+      "tree": "828e2a6cda53bfb9cd20ddbe441444623321073bae7afa0d8e1cbfb75bfda447",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
-        "filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip": "65a38e2551b20ea72a1b0a8b1ff0cfa889cb4270"
+        "filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip": "9af9c7081e25a697f5992085076381cca1a888f9"
       },
-      "final_message": "106c362f0de03954dc8f63d9ddc9f4f914c0d7e2",
+      "final_message": "9f7087a8b8ee3dfe1e96ccb697e59f1f572e234f",
       "deleted": [],
-      "skipped": []
+      "skipped": [],
+      "id": "roof-deck-design",
+      "score": 0.1,
+      "measured": true,
+      "seconds": 2267,
+      "tokens": {
+        "input": 9119520,
+        "cache": 8032704,
+        "output": 302766
+      },
+      "model": "openai-compatible/nvidia/nemotron-3-ultra-550b-a55b"
     },
     "division-26-specifications": {
       "id": "division-26-specifications",
@@ -429,5 +449,5 @@
       "model": "openai-compatible/nvidia/nemotron-3.5-super-vl-120b-a12b"
     }
   },
-  "score": 0.2087
+  "score": 0.2142
 }
